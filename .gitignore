@@ -1,0 +1,4 @@
+.env
+config.local.json
+*.sqlite3*
+__pycache__/

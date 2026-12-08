@@ -1,0 +1,542 @@
+import hashlib
+import hmac
+import json
+import logging
+import os
+import sqlite3
+import threading
+import time
+from contextlib import contextmanager
+from datetime import date, datetime
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+from urllib.parse import parse_qsl, urlsplit
+from urllib.request import Request, urlopen
+from zoneinfo import ZoneInfo
+
+from excel_export import workbook
+
+ROOT = Path(__file__).resolve().parent
+STATUSES = ("По плану", "Под риском", "Заблокирован", "Завершён")
+STAGES = ("Подготовка", "Проверка", "Подведение итогов", "Завершён")
+KINDS = ("task", "pilot", "order")
+ROLES = ("manager", "ceo", "admin")
+
+
+class ApiError(Exception):
+    def __init__(self, status, message):
+        super().__init__(message)
+        self.status = status
+
+
+def telegram(data, token, now):
+    try:
+        pairs = parse_qsl(data, strict_parsing=True, max_num_fields=32)
+        fields = dict(pairs)
+        if len(pairs) != len(fields):
+            raise ValueError()
+        received = fields.pop("hash")
+        check = "\n".join(f"{key}={value}" for key, value in sorted(fields.items()))
+        secret = hmac.digest(b"WebAppData", token.encode(), hashlib.sha256)
+        expected = hmac.new(secret, check.encode(), hashlib.sha256).hexdigest()
+        if not hmac.compare_digest(received, expected):
+            raise ValueError()
+        if not -60 <= now - int(fields["auth_date"]) <= 86400:
+            raise ValueError()
+        return str(json.loads(fields["user"])["id"])
+    except (ValueError, KeyError, TypeError):
+        raise ApiError(401, "Откройте приложение заново через бота.") from None
+
+
+class Pulse:
+    def __init__(self, database, config, token, url):
+        self.database = database
+        self.zone = ZoneInfo(config["timezone"])
+        self.token = token
+        self.url = url
+        self.offset = 0
+        with self.db() as db:
+            db.executescript("""
+                PRAGMA journal_mode=WAL;
+                CREATE TABLE IF NOT EXISTS users (
+                    id TEXT PRIMARY KEY, name TEXT NOT NULL, department TEXT NOT NULL,
+                    requested_role TEXT NOT NULL, role TEXT
+                );
+                CREATE TABLE IF NOT EXISTS items (
+                    id INTEGER PRIMARY KEY, owner TEXT NOT NULL, kind TEXT NOT NULL,
+                    payload TEXT NOT NULL
+                );
+                CREATE TABLE IF NOT EXISTS history (
+                    id INTEGER PRIMARY KEY, item_id INTEGER NOT NULL REFERENCES items(id),
+                    at TEXT NOT NULL, payload TEXT NOT NULL
+                );
+                CREATE TABLE IF NOT EXISTS chats (
+                    owner TEXT PRIMARY KEY, chat INTEGER NOT NULL
+                );
+                CREATE TABLE IF NOT EXISTS reporting (
+                    id INTEGER PRIMARY KEY CHECK (id = 1), due TEXT NOT NULL
+                );
+                CREATE TABLE IF NOT EXISTS reminders (
+                    item_id INTEGER NOT NULL, due TEXT NOT NULL, milestone TEXT NOT NULL,
+                    PRIMARY KEY (item_id, due, milestone)
+                );
+            """)
+
+            for uid, entry in config.get("users", {}).items():
+                role = entry["role"]
+                if role not in ROLES:
+                    raise ValueError(f"Недопустимая роль пользователя {uid}")
+                db.execute("INSERT OR IGNORE INTO users VALUES(?,?,?,?,?)",
+                           (uid, entry["name"], entry.get("department", ""), role, role))
+
+    @contextmanager
+    def db(self):
+        db = sqlite3.connect(self.database)
+        db.row_factory = sqlite3.Row
+        try:
+            with db:
+                yield db
+        finally:
+            db.close()
+
+    def today(self):
+        return datetime.now(self.zone)
+
+    def register(self, user_id, body):
+        name = body.get("name")
+        department = body.get("department")
+        requested = body.get("role")
+        if (not isinstance(name, str) or not 1 <= len(name.strip()) <= 100 or
+                not isinstance(department, str) or not 1 <= len(department.strip()) <= 120 or
+                requested not in ROLES):
+            raise ApiError(400, "Укажите имя, подразделение и роль.")
+        with self.db() as db:
+            result = db.execute("INSERT OR IGNORE INTO users VALUES(?,?,?,?,NULL)",
+                                (user_id, name.strip(), department.strip(), requested))
+            if not result.rowcount:
+                raise ApiError(409, "Профиль уже зарегистрирован.")
+
+    def assign_role(self, admin_id, body):
+        target = body.get("id")
+        role = body.get("role")
+        if not isinstance(target, str) or role not in ROLES:
+            raise ApiError(400, "Укажите пользователя и роль.")
+        with self.db() as db:
+            db.execute("BEGIN IMMEDIATE")
+            admin = db.execute("SELECT role FROM users WHERE id=?", (admin_id,)).fetchone()
+            if not admin or admin["role"] != "admin":
+                raise ApiError(403, "Требуется роль администратора.")
+            if target == admin_id and role != "admin":
+                count = db.execute("SELECT COUNT(*) FROM users WHERE role='admin'").fetchone()[0]
+                if count == 1:
+                    raise ApiError(409, "Сначала назначьте другого администратора.")
+            result = db.execute("UPDATE users SET role=? WHERE id=?", (role, target))
+            if not result.rowcount:
+                raise ApiError(404, "Пользователь не найден.")
+
+    def state(self, user_id):
+        with self.db() as db:
+            users = {row["id"]: dict(row) for row in db.execute("SELECT * FROM users")}
+            user = users.get(user_id)
+            if not user or not user["role"]:
+                return {"user": user, "items": [], "managers": []}
+            if user["role"] in ("ceo", "admin"):
+                rows = db.execute("SELECT * FROM items ORDER BY id DESC").fetchall()
+            else:
+                rows = db.execute("SELECT * FROM items WHERE owner=? ORDER BY id DESC",
+                                  (user_id,)).fetchall()
+            reporting = db.execute("SELECT due FROM reporting WHERE id=1").fetchone()
+            items = []
+            for row in rows:
+                history = db.execute(
+                    "SELECT at, payload FROM history WHERE item_id=? ORDER BY id DESC",
+                    (row["id"],),
+                )
+                items.append({
+                    **json.loads(row["payload"]), "id": row["id"], "kind": row["kind"],
+                    "owner": users.get(row["owner"], {}).get("name", row["owner"]),
+                    "department": users.get(row["owner"], {}).get("department", ""),
+                    "history": [{"at": entry["at"], **json.loads(entry["payload"])}
+                                for entry in history],
+                })
+        result = {"user": user, "items": items, "managers": [],
+                  "reporting_due": reporting["due"] if reporting else None,
+                  "today": self.today().date().isoformat()}
+        if user["role"] == "ceo":
+            result["managers"] = [entry for entry in users.values() if entry["role"] == "manager"]
+        if user["role"] == "admin":
+            result["users"] = list(users.values())
+        return result
+
+    def export(self, user_id, body):
+        state = self.state(user_id)
+        user = state["user"]
+        if not user or not user["role"]:
+            raise ApiError(403, "Требуется подтверждённая роль.")
+        department = body.get("department", "")
+        kind = body.get("kind", "")
+        start, end = body.get("start", ""), body.get("end", "")
+        if not isinstance(department, str) or (kind and kind not in KINDS):
+            raise ApiError(400, "Проверьте фильтры выгрузки.")
+        if department and user["role"] not in ("admin", "ceo"):
+            raise ApiError(403, "Выгрузка доступна только по вашим записям.")
+        for bound in (start, end):
+            try:
+                if not isinstance(bound, str) or (bound and date.fromisoformat(bound).isoformat() != bound):
+                    raise ValueError()
+            except ValueError:
+                raise ApiError(400, "Укажите корректные даты периода.") from None
+        if start and end and start > end:
+            raise ApiError(400, "Начало периода должно быть раньше окончания или совпадать с ним.")
+
+        names = {"task": "Задача", "pilot": "Пилот", "order": "Поручение"}
+        rows = [("Тип", "Название", "Подразделение", "Ответственный", "Статус", "Срок",
+                 "Последнее обновление", "Этап", "Цель пилота", "Критерии успешности",
+                 "Показатель", "Факт", "Целевое значение", "Комментарий")]
+        for item in state["items"]:
+            if (kind and item["kind"] != kind) or (department and item["department"] != department):
+                continue
+            revision = next((entry for entry in item["history"]
+                             if (not start or start <= entry["at"][:10])
+                             and (not end or entry["at"][:10] <= end)), None)
+            if revision is None:
+                continue
+            rows.append((names[item["kind"]], revision["title"], item["department"],
+                         item["owner"], revision["status"], revision["due"], revision["at"],
+                         revision.get("stage", ""), revision.get("goal", ""),
+                         revision.get("criteria", ""), revision.get("metric", ""),
+                         revision.get("actual", ""), revision.get("target", ""), revision["note"]))
+        return workbook(rows)
+
+    def save(self, user_id, body):
+        if not isinstance(body, dict):
+            raise ApiError(400, "Ожидается объект JSON.")
+        item_id = body.get("id")
+        kind = body.get("kind")
+        if kind not in KINDS or (item_id is not None and type(item_id) is not int):
+            raise ApiError(400, "Проверьте тип записи.")
+
+        def field(name, limit, required=True):
+            value = body.get(name, "")
+            if not isinstance(value, str) or len(value) > limit or (required and not value.strip()):
+                raise ApiError(400, "Заполните обязательные поля и проверьте длину текста.")
+            return value.strip()
+
+        with self.db() as db:
+            db.execute("BEGIN IMMEDIATE")
+            user = db.execute("SELECT role FROM users WHERE id=?", (user_id,)).fetchone()
+            if not user or user["role"] not in ("manager", "ceo"):
+                raise ApiError(403, "Недостаточно прав для изменения записей.")
+            role = user["role"]
+            if item_id is not None:
+                row = db.execute("SELECT * FROM items WHERE id=?", (item_id,)).fetchone()
+                if not row:
+                    raise ApiError(404, "Запись не найдена.")
+                if role != "manager" or row["owner"] != user_id:
+                    raise ApiError(403, "Запись доступна только её руководителю.")
+                if row["kind"] != kind:
+                    raise ApiError(400, "Тип существующей записи изменить нельзя.")
+                owner = row["owner"]
+            elif role == "ceo" and kind == "order":
+                owner = field("ownerId", 32)
+                assigned = db.execute("SELECT role FROM users WHERE id=?", (owner,)).fetchone()
+                if not assigned or assigned["role"] != "manager":
+                    raise ApiError(400, "Выберите руководителя.")
+            elif role == "manager" and kind != "order":
+                owner = user_id
+            else:
+                raise ApiError(403, "Недостаточно прав для создания записи.")
+
+            payload = {
+                "title": field("title", 160), "due": field("due", 10),
+                "status": field("status", 30), "note": field("note", 500, required=False),
+            }
+            try:
+                if date.fromisoformat(payload["due"]).isoformat() != payload["due"]:
+                    raise ValueError()
+            except ValueError:
+                raise ApiError(400, "Укажите срок реализации в календаре.") from None
+            if payload["status"] not in STATUSES:
+                raise ApiError(400, "Выберите статус.")
+            if kind == "pilot":
+                payload.update(goal=field("goal", 300), criteria=field("criteria", 700),
+                               stage=field("stage", 40))
+                metric = field("metric", 120, required=False)
+                actual = field("actual", 9, required=False)
+                target = field("target", 9, required=False)
+                if metric or actual or target:
+                    if not (metric and actual.isascii() and actual.isdecimal() and
+                            target.isascii() and target.isdecimal() and int(target) > 0):
+                        raise ApiError(400, "Укажите название показателя, факт и цель больше нуля.")
+                    payload.update(metric=metric, actual=int(actual), target=int(target))
+                if (payload["stage"] not in STAGES or
+                        (payload["stage"] == STAGES[-1]) != (payload["status"] == STATUSES[-1])):
+                    raise ApiError(400, "Для завершённого пилота завершите и этап, и статус.")
+            encoded = json.dumps(payload, ensure_ascii=False)
+            if item_id is None:
+                item_id = db.execute("INSERT INTO items(owner, kind, payload) VALUES(?,?,?)",
+                                     (owner, kind, encoded)).lastrowid
+            elif row["payload"] == encoded:
+                return item_id
+            else:
+                db.execute("UPDATE items SET payload=? WHERE id=?", (encoded, item_id))
+            db.execute("INSERT INTO history(item_id, at, payload) VALUES(?,?,?)",
+                       (item_id, self.today().isoformat(timespec="seconds"), encoded))
+        return item_id
+
+    def notify_reporting(self, admin_id, body):
+        action = body.get("action")
+        due = body.get("due")
+        if action not in ("reschedule", "remind"):
+            raise ApiError(400, "Выберите действие.")
+        if action == "reschedule":
+            try:
+                if date.fromisoformat(due).isoformat() != due:
+                    raise ValueError()
+            except (TypeError, ValueError):
+                raise ApiError(400, "Укажите дату отчётности.") from None
+
+        with self.db() as db:
+            db.execute("BEGIN IMMEDIATE")
+            admin = db.execute("SELECT role FROM users WHERE id=?", (admin_id,)).fetchone()
+            if not admin or admin["role"] != "admin":
+                raise ApiError(403, "Требуется роль администратора.")
+            previous = db.execute("SELECT due FROM reporting WHERE id=1").fetchone()
+            current = previous["due"] if previous else None
+            if action == "reschedule":
+                if current == due:
+                    return {"changed": False}
+                db.execute("INSERT INTO reporting VALUES(1,?) "
+                           "ON CONFLICT(id) DO UPDATE SET due=excluded.due", (due,))
+                text = (f"Срок отчётности изменён: {current} → {due}." if current
+                        else f"Назначен срок отчётности: {due}.")
+            else:
+                text = "Администратор просит заполнить отчётность."
+                due = current
+                if due:
+                    text += f" Срок: {due}."
+            recipients = db.execute("""
+                SELECT chats.chat FROM users LEFT JOIN chats ON chats.owner=users.id
+                WHERE users.role='manager'
+            """).fetchall()
+
+        text += "\nОткройте кабинет и обновите статусы задач и пилотов."
+        result = {"changed": action == "reschedule", "sent": 0, "failed": 0, "unreachable": 0}
+        for recipient in recipients:
+            if recipient["chat"] is None:
+                result["unreachable"] += 1
+                continue
+            try:
+                self.send(recipient["chat"], text, button=True)
+                result["sent"] += 1
+            except Exception as error:
+                logging.warning("Ошибка рассылки отчётности (%s)", type(error).__name__)
+                result["failed"] += 1
+        return result
+
+    def send_summary(self, user_id, chat):
+        state = self.state(user_id)
+        if not state["user"] or state["user"]["role"] != "ceo":
+            self.send(chat, "Команда доступна CEO.")
+            return
+        pilots = [item for item in state["items"]
+                  if item["kind"] == "pilot" and item["status"] != "Завершён"]
+        if not pilots:
+            self.send(chat, "Активных пилотов сейчас нет.", button=True)
+            return
+        today = self.today().date().isoformat()
+        counts = {status: sum(item["status"] == status for item in pilots)
+                  for status in STATUSES[:-1]}
+        lines = [f"Пульс недели · активные пилоты ({len(pilots)})",
+                 f"🔴 Заблокировано: {counts['Заблокирован']} · "
+                 f"🟠 Под риском: {counts['Под риском']} · "
+                 f"🟢 По плану: {counts['По плану']}", ""]
+        priorities = {"Заблокирован": 0, "Под риском": 1, "По плану": 2}
+        icons = {"Заблокирован": "🔴", "Под риском": "🟠", "По плану": "🟢"}
+        for item in sorted(pilots, key=lambda item: (
+                priorities[item["status"]], item["due"], item["title"]))[:8]:
+            overdue = " · просрочен" if item["due"] < today else ""
+            title = " ".join(item["title"].split())[:100]
+            department = " ".join(item["department"].split())[:50]
+            lines.append(f"{icons[item['status']]} {title}"
+                         + (f" · {department}" if department else ""))
+            lines.append(f"{item['stage']} · до {item['due']}{overdue}")
+        if len(pilots) > 8:
+            lines.append(f"Ещё {len(pilots) - 8} — в Mini App.")
+        self.send(chat, "\n".join(lines), button=True)
+
+    def bot(self, method, **payload):
+        request = Request(f"https://api.telegram.org/bot{self.token}/{method}",
+                          data=json.dumps(payload).encode(),
+                          headers={"Content-Type": "application/json"})
+        with urlopen(request, timeout=35 if method == "getUpdates" else 8) as response:
+            result = json.load(response)
+        if not result["ok"]:
+            raise RuntimeError("Telegram API rejected the request")
+        return result["result"]
+
+    def send(self, chat, text, button=False):
+        markup = {}
+        if button:
+            markup["reply_markup"] = {"inline_keyboard": [[
+                {"text": "Открыть Пульс недели", "web_app": {"url": self.url}}
+            ]]}
+        self.bot("sendMessage", chat_id=chat, text=text, **markup)
+
+    def poll(self):
+        while True:
+            try:
+                updates = self.bot("getUpdates", offset=self.offset, timeout=25,
+                                   allowed_updates=["message"])
+                for update in updates:
+                    try:
+                        self.on_message(update.get("message", {}))
+                    except Exception as error:
+                        logging.warning("Ошибка обработки команды (%s)", type(error).__name__)
+                    self.offset = update["update_id"] + 1
+            except Exception as error:
+                logging.warning("Ошибка опроса Telegram (%s)", type(error).__name__)
+                time.sleep(5)
+
+    def on_message(self, message):
+        chat = message.get("chat", {})
+        text = message.get("text", "").split()
+        if chat.get("type") != "private" or not text:
+            return
+        command = text[0].split("@")[0]
+        owner = str(message.get("from", {}).get("id"))
+        if command == "/summary":
+            self.send_summary(owner, chat["id"])
+            return
+        if command not in ("/start", "/app"):
+            return
+        with self.db() as db:
+            db.execute("INSERT OR REPLACE INTO chats VALUES(?,?)", (owner, chat["id"]))
+        self.send(chat["id"], f"Пульс недели · проекты, задачи и сроки\nВаш Telegram ID: {owner}",
+                  button=True)
+
+    def remind(self, now):
+        if now.hour < 9:
+            return
+        with self.db() as db:
+            rows = db.execute("""
+                SELECT items.*, chats.chat FROM items JOIN chats USING(owner)
+                JOIN users ON users.id = items.owner WHERE users.role = 'manager'
+            """).fetchall()
+        for row in rows:
+            entry = json.loads(row["payload"])
+            days = (date.fromisoformat(entry["due"]) - now.date()).days
+            if days > 1 or entry["status"] == "Завершён":
+                continue
+            milestone = {1: "Завтра срок", 0: "Сегодня срок"}.get(days, "Срок прошёл")
+            try:
+                with self.db() as db:
+                    db.execute("BEGIN IMMEDIATE")
+                    current = db.execute("SELECT payload FROM items WHERE id=?",
+                                         (row["id"],)).fetchone()
+                    if current["payload"] != row["payload"]:
+                        continue
+                    inserted = db.execute("INSERT OR IGNORE INTO reminders VALUES(?,?,?)",
+                                          (row["id"], entry["due"], milestone))
+                    if inserted.rowcount:
+                        self.send(row["chat"],
+                                  f"{milestone}\n{entry['title']}\nСрок: {entry['due']}",
+                                  button=True)
+            except Exception as error:
+                logging.warning("Ошибка напоминания для записи %s (%s)",
+                                row["id"], type(error).__name__)
+
+    def scheduler(self):
+        while True:
+            try:
+                self.remind(self.today())
+            except Exception:
+                logging.exception("Ошибка проверки сроков")
+            time.sleep(60)
+
+
+class Handler(BaseHTTPRequestHandler):
+    def respond(self, status, payload, content_type="application/json; charset=utf-8",
+                attachment=None):
+        if isinstance(payload, dict):
+            payload = json.dumps(payload, ensure_ascii=False).encode()
+        self.send_response(status)
+        self.send_header("Content-Type", content_type)
+        self.send_header("Content-Length", str(len(payload)))
+        self.send_header("Cache-Control", "no-store")
+        if attachment:
+            self.send_header("Content-Disposition", f'attachment; filename="{attachment}"')
+        self.send_header("X-Content-Type-Options", "nosniff")
+        self.end_headers()
+        self.wfile.write(payload)
+
+    def handle_request(self):
+        path = urlsplit(self.path).path
+        files = {
+            "/": ("index.html", "text/html"),
+            "/app.js": ("app.js", "text/javascript"),
+            "/style.css": ("style.css", "text/css"),
+        }
+        try:
+            if self.command == "GET" and path in files:
+                name, content_type = files[path]
+                return self.respond(200, (ROOT / "web" / name).read_bytes(),
+                                    content_type + "; charset=utf-8")
+            actions = {"/api/items": Pulse.save, "/api/register": Pulse.register,
+                       "/api/roles": Pulse.assign_role,
+                       "/api/reporting": Pulse.notify_reporting, "/api/export": Pulse.export}
+            if not ((self.command == "GET" and path == "/api/state") or
+                    (self.command == "POST" and path in actions)):
+                raise ApiError(404, "Страница не найдена.")
+            pulse = self.server.pulse
+            user_id = telegram(self.headers.get("X-Telegram-Init-Data", ""),
+                               pulse.token, time.time())
+            if self.command == "GET":
+                return self.respond(200, pulse.state(user_id))
+            try:
+                size = int(self.headers.get("Content-Length", "0"))
+                if not 0 < size <= 16384:
+                    raise ValueError()
+                body = json.loads(self.rfile.read(size))
+            except ValueError:
+                raise ApiError(400, "Некорректный запрос.") from None
+            if not isinstance(body, dict):
+                raise ApiError(400, "Ожидается объект JSON.")
+            result = actions[path](pulse, user_id, body)
+            if path == "/api/export":
+                return self.respond(200, result,
+                    "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                    attachment="weekly-pulse.xlsx")
+            if path == "/api/items":
+                result = {"id": result}
+            self.respond(200, result if result is not None else {"ok": True})
+        except ApiError as error:
+            self.respond(error.status, {"error": str(error)})
+        except Exception:
+            logging.exception("Ошибка HTTP")
+            self.respond(500, {"error": "Ошибка сервера."})
+
+    do_GET = handle_request
+    do_POST = handle_request
+
+
+def main():
+    config = json.loads(Path(os.environ.get("PULSE_CONFIG", ROOT / "config.local.json")).read_text())
+    url = os.environ["WEBAPP_URL"].rstrip("/")
+    parsed = urlsplit(url)
+    if parsed.scheme != "https" or not parsed.hostname or parsed.path or parsed.query or parsed.fragment:
+        raise SystemExit("WEBAPP_URL должен содержать HTTPS-адрес приложения в корне домена.")
+    pulse = Pulse(os.environ.get("PULSE_DB", ROOT / "pulse.sqlite3"), config,
+                  os.environ["BOT_TOKEN"], url)
+    server = ThreadingHTTPServer((os.environ.get("HOST", "127.0.0.1"),
+                                  int(os.environ.get("PORT", "8080"))), Handler)
+    server.pulse = pulse
+    for worker in (pulse.poll, pulse.scheduler):
+        threading.Thread(target=worker, daemon=True).start()
+    logging.info("HTTP-сервер запущен на %s:%s", *server.server_address)
+    server.serve_forever()
+
+
+if __name__ == "__main__":
+    logging.basicConfig(level=logging.INFO)
+    main()

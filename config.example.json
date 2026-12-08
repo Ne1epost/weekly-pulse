@@ -1,0 +1,6 @@
+{
+  "timezone": "Europe/Moscow",
+  "users": {
+    "100000001": {"name": "Анна", "role": "admin", "department": "Администрация"}
+  }
+}
