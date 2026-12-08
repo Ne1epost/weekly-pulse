@@ -1,493 +1,1262 @@
-const webApp = window.Telegram?.WebApp;
-const identity = document.getElementById("identity");
-const message = document.getElementById("message");
-const sections = document.getElementById("sections");
-const content = document.getElementById("content");
-const statuses = ["По плану", "Под риском", "Заблокирован", "Завершён"];
-const stages = ["Подготовка", "Проверка", "Подведение итогов", "Завершён"];
-const kinds = {task: "Задачи", pilot: "Пилоты", order: "Поручения"};
-let state;
-let section = "pilot";
-let activeItem;
+"use strict";
+(() => {
+  const webApp = window.Telegram?.WebApp;
+  const view = document.getElementById("view");
+  const tabbar = document.getElementById("tabbar");
+  const who = document.getElementById("who");
+  const overlay = document.getElementById("overlay");
+  const toastEl = document.getElementById("toast");
 
-const theme = document.getElementById("theme");
-let dueFilter = "all";
+  const STATUS = ["По плану", "Под риском", "Заблокирован", "Завершён"];
+  const STAGES = ["Подготовка", "Проверка", "Подведение итогов", "Завершён"];
+  const STAGE_SHORT = ["Подготовка", "Проверка", "Итоги", "Завершён"];
+  const ROLES = { manager: "Начальник отдела", ceo: "CEO", admin: "Администратор" };
+  const KIND = { task: "Задача", pilot: "Пилот", order: "Поручение" };
+  const KIND_PLURAL = { task: "Задачи", pilot: "Пилоты", order: "Поручения" };
+  const KIND_NEW = { task: "Новая задача", pilot: "Новый пилот", order: "Новое поручение" };
+  const TAB_OF = { task: "tasks", pilot: "pilots", order: "more" };
 
-function applyTheme() {
-  const resolved = theme.value === "auto" ? webApp?.colorScheme : theme.value;
-  document.documentElement.dataset.theme = resolved || "auto";
-}
+  const ICONS = {
+    home: '<path d="M3 11.2 12 4l9 7.2"/><path d="M5.5 10.4V20h13v-9.6"/>',
+    target: '<circle cx="12" cy="12" r="8"/><circle cx="12" cy="12" r="4"/><circle cx="12" cy="12" r=".8"/>',
+    check: '<rect x="4" y="4" width="16" height="16" rx="4"/><path d="m8.5 12.5 2.5 2.5 5-5.5"/>',
+    more: '<circle cx="5" cy="12" r="1.6"/><circle cx="12" cy="12" r="1.6"/><circle cx="19" cy="12" r="1.6"/>',
+    back: '<path d="m14.5 5-7 7 7 7"/>',
+    plus: '<path d="M12 5v14M5 12h14"/>',
+    users: '<circle cx="9" cy="8" r="3.2"/><path d="M3.5 19a5.5 5.5 0 0 1 11 0M16 5.6a3 3 0 0 1 0 5.8M17.5 14.2A5 5 0 0 1 20.5 19"/>',
+    archive: '<rect x="3.5" y="5" width="17" height="4" rx="1"/><path d="M5.5 9v10h13V9M10 13h4"/>',
+    export: '<path d="M12 4v10m0 0 4-4m-4 4-4-4M5 16v3h14v-3"/>',
+    order: '<path d="M6 4h9l3 3v13H6z"/><path d="M9 9h6M9 13h6M9 17h4"/>',
+  };
 
-try {
-  const savedTheme = localStorage.getItem("pulse-theme");
-  if (["auto", "light", "dark"].includes(savedTheme)) theme.value = savedTheme;
-} catch {
-  // The theme can still be changed for the current session.
-}
-theme.addEventListener("change", () => {
-  applyTheme();
+  let state = null;
+  let route = { name: "home", tab: "home" };
+  let query = "";
+  let dueFilter = "all";
+  let showDone = false;
+  let busy = false;
+
+  const THEME_KEY = "pulse-theme-v2";
+  let themeChoice = "auto";
   try {
-    localStorage.setItem("pulse-theme", theme.value);
-  } catch {
-    // Storage is optional in embedded browsers.
-  }
-});
-webApp?.onEvent("themeChanged", applyTheme);
-applyTheme();
+    const saved = localStorage.getItem(THEME_KEY);
+    if (["auto", "light", "dark"].includes(saved)) themeChoice = saved;
+  } catch { /* storage is optional */ }
 
-function add(parent, tag, text) {
-  const element = document.createElement(tag);
-  if (text !== undefined) element.textContent = text;
-  parent.append(element);
-  return element;
-}
+  /* ── helpers ── */
 
-function formatDate(value) {
-  return new Intl.DateTimeFormat("ru", {dateStyle: "long", timeZone: "UTC"})
-    .format(new Date(value.slice(0, 10) + "T00:00:00Z"));
-}
+  const el = (tag, cls, text) => {
+    const node = document.createElement(tag);
+    if (cls) node.className = cls;
+    if (text !== undefined && text !== null) node.textContent = String(text);
+    return node;
+  };
+  const add = (parent, tag, cls, text) => {
+    const node = el(tag, cls, text);
+    parent.append(node);
+    return node;
+  };
+  const button = (label, cls, onClick) => {
+    const node = el("button", cls, label);
+    node.type = "button";
+    if (onClick) node.onclick = onClick;
+    return node;
+  };
+  const icon = (name) => {
+    const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+    svg.setAttribute("viewBox", "0 0 24 24");
+    svg.setAttribute("fill", "none");
+    svg.setAttribute("stroke", "currentColor");
+    svg.setAttribute("stroke-width", "1.8");
+    svg.setAttribute("stroke-linecap", "round");
+    svg.setAttribute("stroke-linejoin", "round");
+    svg.setAttribute("aria-hidden", "true");
+    svg.innerHTML = ICONS[name] || "";
+    return svg;
+  };
 
-async function api(path, body, download = false) {
-  const options = {headers: {"X-Telegram-Init-Data": webApp.initData}};
-  if (body) {
-    options.method = "POST";
-    options.headers["Content-Type"] = "application/json";
-    options.body = JSON.stringify(body);
-  }
-  const response = await fetch(path, options);
-  if (response.ok && download) return response.blob();
-  const data = await response.json();
-  if (!response.ok) throw new Error(data.error);
-  return data;
-}
+  const plural = (n, one, few, many) => {
+    const m = n % 10, h = n % 100;
+    return m === 1 && h !== 11 ? one : m >= 2 && m <= 4 && (h < 12 || h > 14) ? few : many;
+  };
+  const dayFmt = new Intl.DateTimeFormat("ru", { day: "numeric", month: "short", timeZone: "UTC" });
+  const longFmt = new Intl.DateTimeFormat("ru", { day: "numeric", month: "long", timeZone: "UTC" });
+  const fmtDay = (iso) => dayFmt.format(new Date(iso + "T00:00:00Z")).replace(".", "");
+  const fmtLong = (iso) => longFmt.format(new Date(iso + "T00:00:00Z"));
+  const fmtStamp = (at) => fmtLong(at.slice(0, 10)) + ", " + at.slice(11, 16);
 
-function field(form, label, name, value, options = {}) {
-  const wrapper = add(form, "label", label);
-  const input = add(wrapper, options.choices ? "select" : options.multiline ? "textarea" : "input");
-  input.name = name;
-  input.required = !options.optional;
-  if (options.choices) {
-    for (const [key, caption] of options.choices) {
-      add(input, "option", caption).value = key;
+  const endFmt = new Intl.DateTimeFormat("ru", { day: "numeric", month: "long", timeZone: "UTC" });
+  function weekLabel(week) {
+    const start = new Date(week + "T00:00:00Z");
+    const end = new Date(start);
+    end.setUTCDate(start.getUTCDate() + 6);
+    if (start.getUTCMonth() === end.getUTCMonth()) {
+      return start.getUTCDate() + "–" + endFmt.format(end);
     }
-  } else {
-    if (options.type) input.type = options.type;
-    if (options.limit) input.maxLength = options.limit;
+    return fmtDay(week) + " – " + endFmt.format(end);
   }
-  input.value = value;
-}
+  function weekEndIso() {
+    const end = new Date(state.reporting.week + "T00:00:00Z");
+    end.setUTCDate(end.getUTCDate() + 6);
+    return end.toISOString().slice(0, 10);
+  }
+  function daysTo(iso) {
+    return Math.round((Date.parse(iso + "T00:00:00Z") - Date.parse(state.today + "T00:00:00Z")) / 86400000);
+  }
+  const isOverdue = (item) => item.status !== "Завершён" && daysTo(item.due) < 0;
 
-function editor(item = {}) {
-  const form = add(content, "form");
-  const kind = item.kind || section;
-  add(form, "h2", item.id ? "Обновление" : "Новая запись");
-  field(form, "Название", "title", item.title ?? "", {limit: 160});
-  field(form, "Срок реализации", "due", item.due ?? "", {type: "date"});
-  if (state.user.role === "ceo") {
-    field(form, "Руководитель", "ownerId", "", {
-      choices: [["", "Выберите руководителя"], ...state.managers.map(
-        ({id, name, department}) => [id, department ? name + " · " + department : name])],
-    });
+  function dueLabel(item) {
+    if (item.status === "Завершён") return "Срок " + fmtDay(item.due);
+    const d = daysTo(item.due);
+    if (d < 0) return "Просрочен на " + (-d) + " " + plural(-d, "день", "дня", "дней");
+    if (d === 0) return "Сегодня";
+    if (d === 1) return "Завтра";
+    return fmtDay(item.due);
   }
-  field(form, "Текущий статус", "status", item.status ?? statuses[0], {
-    choices: statuses.map((value) => [value, value]),
-  });
-  if (kind === "pilot") {
-    field(form, "Цель пилота", "goal", item.goal ?? "", {multiline: true, limit: 300});
-    field(form, "Критерии успешности — по одному на строку", "criteria", item.criteria ?? "",
-      {multiline: true, limit: 700});
-    const metric = add(form, "fieldset");
-    add(metric, "legend", "Измеримый критерий (необязательно)");
-    field(metric, "Показатель", "metric", item.metric ?? "", {optional: true, limit: 120});
-    field(metric, "Факт", "actual", item.actual ?? "", {optional: true, limit: 9});
-    field(metric, "Цель", "target", item.target ?? "", {optional: true, limit: 9});
-    field(form, "Этап пилота", "stage", item.stage ?? stages[0], {
-      choices: stages.map((value) => [value, value]),
-    });
+  function dueBucket(item) {
+    if (item.status === "Завершён") return "done";
+    if (daysTo(item.due) < 0) return "overdue";
+    return item.due <= weekEndIso() ? "week" : "later";
   }
-  field(form, "Что изменилось, следующий шаг или риск", "note", item.note ?? "",
-    {multiline: true, optional: true, limit: 500});
-  const save = add(form, "button", "Сохранить");
-  const cancel = add(form, "button", "Отмена");
-  cancel.type = "button";
-  cancel.onclick = () => { activeItem = undefined; render(); };
-  form.addEventListener("submit", async (event) => {
-    event.preventDefault();
-    save.disabled = true;
-    cancel.disabled = true;
-    for (const button of sections.querySelectorAll("button")) button.disabled = true;
-    message.textContent = "";
-    try {
-      await api("/api/items", {...Object.fromEntries(new FormData(form)), kind, id: item.id});
-      activeItem = undefined;
-      message.textContent = "Сохранено.";
-      await refresh();
-    } catch (error) {
-      message.textContent = error.message;
-      if (activeItem === undefined) render();
-    } finally {
-      save.disabled = false;
-      cancel.disabled = false;
-      for (const button of sections.querySelectorAll("button")) button.disabled = false;
+  const bucketOrder = { overdue: 0, week: 1, later: 2, done: 3 };
+  const sortItems = (a, b) =>
+    bucketOrder[dueBucket(a)] - bucketOrder[dueBucket(b)] || a.due.localeCompare(b.due) || a.title.localeCompare(b.title, "ru");
+  const attentionSort = (a, b) => {
+    const rank = (x) => (x.status === "Заблокирован" ? 0 : x.status === "Под риском" ? 1 : 2);
+    return rank(a) - rank(b) || a.due.localeCompare(b.due);
+  };
+
+  function statusChip(status) {
+    const index = STATUS.indexOf(status);
+    return el("span", "chip s" + (index >= 0 ? index : 0), status);
+  }
+  function stats(rows) {
+    const grid = el("div", "stats");
+    for (const [value, label] of rows) {
+      const box = el("div", "stat");
+      box.append(el("b", null, String(value)), el("span", null, label));
+      grid.append(box);
     }
-  });
-}
-
-function describe(parent, entry, kind) {
-  add(parent, "p", entry.status + " · срок " + formatDate(entry.due));
-  if (kind === "pilot") {
-    const step = stages.indexOf(entry.stage) + 1;
-    add(parent, "p", "Этап " + step + " из " + stages.length + " · " + entry.stage);
-    add(parent, "h3", "Цель пилота");
-    add(parent, "p", entry.goal).className = "note";
-    add(parent, "h3", "Критерии успешности");
-    const list = add(parent, "ul");
-    for (const line of entry.criteria.split("\n").filter((line) => line.trim())) add(list, "li", line);
-    if (entry.metric) {
-      const label = entry.metric + " · " + entry.actual + " из " + entry.target;
-      add(parent, "p", label);
-      const meter = add(parent, "progress");
-      meter.max = entry.target;
-      meter.value = Math.min(entry.actual, entry.target);
-      meter.setAttribute("aria-label", label);
-    }
+    return grid;
   }
-  if (entry.note) add(parent, "p", entry.note).className = "note";
-}
+  function sectionTitle(root, text) {
+    root.append(el("h2", "section-title", text));
+  }
+  function emptyBlock(title, text, actionLabel, action) {
+    const box = el("div", "empty");
+    box.append(el("b", null, title), el("span", null, text));
+    if (actionLabel) box.append(button(actionLabel, "btn ghost", action));
+    return box;
+  }
+  function head(root, title, opts = {}) {
+    const wrap = el("div", "page-head");
+    if (opts.back) {
+      const backBtn = button("", "back", opts.back);
+      backBtn.setAttribute("aria-label", "Назад");
+      backBtn.append(icon("back"));
+      wrap.append(backBtn);
+    }
+    const text = el("div", "page-head-text");
+    text.append(el("h1", null, title));
+    if (opts.sub) text.append(el("p", "sub", opts.sub));
+    wrap.append(text);
+    root.append(wrap);
+    return wrap;
+  }
 
-function statusTag(parent, status) {
-  const index = statuses.indexOf(status);
-  const badge = add(parent, "span", undefined, "status-tag");
-  badge.dataset.status = index;
-  const icon = add(badge, "span", ["✓", "⚠︎", "⛔︎", "✓"][index]);
-  icon.setAttribute("aria-hidden", "true");
-  add(badge, "span", status);
-}
+  function toast(text, kind = "ok") {
+    toastEl.textContent = text;
+    toastEl.dataset.kind = kind;
+    toastEl.classList.add("show");
+    clearTimeout(toast.timer);
+    toast.timer = setTimeout(() => toastEl.classList.remove("show"), 3200);
+  }
 
-function dueBucket(item) {
-  if (item.status === statuses[3]) return "complete";
-  if (item.due < state.today) return "overdue";
-  const end = new Date(state.today + "T00:00:00Z");
-  end.setUTCDate(end.getUTCDate() + (7 - end.getUTCDay()) % 7);
-  return item.due <= end.toISOString().slice(0, 10) ? "week" : "later";
-}
+  /* ── api ── */
 
-function pilotFilters(items) {
-  const controls = add(content, "nav");
-  controls.setAttribute("aria-label", "Сроки пилотов");
-  const groups = {all: "Все", overdue: "Просрочено", week: "На этой неделе", later: "Позже"};
-  for (const [key, caption] of Object.entries(groups)) {
-    const count = key === "all" ? items.length : items.filter((item) => dueBucket(item) === key).length;
-    const button = add(controls, "button", caption + " · " + count);
-    button.setAttribute("aria-pressed", key === dueFilter);
-    button.onclick = () => {
-      dueFilter = key;
+  async function api(path, body, blob = false) {
+    const headers = { "X-Telegram-Init-Data": webApp?.initData || "" };
+    const init = { headers };
+    if (body) {
+      init.method = "POST";
+      headers["Content-Type"] = "application/json";
+      init.body = JSON.stringify(body);
+    }
+    const response = await fetch(path, init);
+    if (blob && response.ok) return response.blob();
+    const data = await response.json().catch(() => null);
+    if (!response.ok) throw new Error((data && data.error) || "Не удалось выполнить запрос.");
+    return data;
+  }
+
+  async function reload() {
+    state = await api("/api/state");
+    render();
+  }
+
+  /* ── navigation ── */
+
+  function go(name, extra = {}) {
+    route = { name, ...extra };
+    render();
+  }
+  function tabRoute(tab) {
+    if (tab === "pilots") return { name: "list", kind: "pilot", tab: "pilots" };
+    if (tab === "tasks") return { name: "list", kind: "task", tab: "tasks" };
+    if (tab === "more") return { name: "more", tab: "more" };
+    return { name: "home", tab: "home" };
+  }
+  function goTab(tab) {
+    query = "";
+    dueFilter = "all";
+    showDone = false;
+    route = tabRoute(tab);
+    render();
+  }
+  function back() {
+    if (route.back) {
+      route = route.back;
       render();
-      content.querySelector('nav [aria-pressed="true"]').focus();
-    };
-  }
-}
-
-function deletionForm(parent, item) {
-  const panel = add(parent, "details");
-  add(panel, "summary", "Удалить задачу");
-  const form = add(panel, "form");
-  add(form, "p", "Задача переместится в архив, а напоминания остановятся.");
-  field(form, "Причина удаления", "comment", "", {multiline: true, limit: 500});
-  const confirm = add(form, "button", "Удалить задачу");
-  form.onsubmit = async (event) => {
-    event.preventDefault();
-    confirm.disabled = true;
-    message.textContent = "";
-    try {
-      await api("/api/items/delete", {id: item.id, comment: form.elements.comment.value});
-      await refresh();
-      message.textContent = "Задача перемещена в архив.";
-    } catch (error) {
-      message.textContent = error.message;
-    } finally {
-      confirm.disabled = false;
-    }
-  };
-}
-
-function card(item) {
-  const details = add(content, "details");
-  const summary = add(details, "summary");
-  add(summary, "strong", item.title);
-  const meta = add(summary, "div", undefined, "item-meta");
-  statusTag(meta, item.status);
-  const overdue = dueBucket(item) === "overdue" ? "Просрочен · " : "";
-  add(meta, "span", overdue + formatDate(item.due));
-  if (item.department) add(meta, "span", item.department);
-  if (item.kind === "pilot") {
-    add(meta, "span", item.stage);
-  }
-  const body = add(details, "div");
-  body.className = "entry";
-  add(body, "p", [item.owner, item.department].filter(Boolean).join(" · "));
-  describe(body, item, item.kind);
-  if (item.deletion) {
-    add(body, "p", "Удалено " + formatDate(item.deletion.at) + " · " + item.deletion.actor);
-    add(body, "p", item.deletion.comment).className = "note";
-  } else if (state.user.role === "manager") {
-    add(body, "button", "Обновить").onclick = () => { activeItem = item; render(); };
-  }
-  if (!item.deletion && item.kind === "task" && ["admin", "manager"].includes(state.user.role)) {
-    deletionForm(body, item);
-  }
-  const history = add(body, "details");
-  add(history, "summary", "История обновлений (" + item.history.length + ")");
-  for (const entry of item.history) {
-    const revision = add(history, "div");
-    revision.className = "entry";
-    add(revision, "strong", formatDate(entry.at) + " · " + entry.title);
-    describe(revision, entry, item.kind);
-  }
-}
-
-const roles = {manager: "Начальник отдела", ceo: "CEO", admin: "Администратор"};
-const roleChoices = Object.entries(roles);
-
-async function submitProfile(form, path, extra = {}) {
-  const button = form.querySelector("button");
-  button.disabled = true;
-  message.textContent = "";
-  try {
-    await api(path, {...Object.fromEntries(new FormData(form)), ...extra});
-    await refresh();
-  } catch (error) {
-    message.textContent = error.message;
-  } finally {
-    button.disabled = false;
-  }
-}
-
-function registration() {
-  const form = add(content, "form");
-  add(form, "h2", "Регистрация");
-  field(form, "Имя", "name", "", {limit: 100});
-  field(form, "Наименование подразделения", "department", "", {limit: 120});
-  field(form, "Желаемая роль", "role", "", {
-    choices: [["", "Выберите роль"], ...roleChoices],
-  });
-  add(form, "button", "Отправить заявку");
-  form.onsubmit = (event) => {
-    event.preventDefault();
-    submitProfile(form, "/api/register");
-  };
-}
-
-function usersPanel() {
-  add(content, "h2", "Пользователи");
-  const users = [...state.users].sort((a, b) => Number(Boolean(a.role)) - Number(Boolean(b.role)));
-  for (const user of users) {
-    const details = add(content, "details");
-    add(details, "summary", [user.name, user.department, roles[user.role] || "Заявка"].filter(Boolean).join(" · "));
-    add(details, "p", "Запрошенная роль: " + roles[user.requested_role] + " · Telegram ID " + user.id);
-    const form = add(details, "form");
-    field(form, "Роль", "role", user.role || user.requested_role, {choices: roleChoices});
-    add(form, "button", user.role ? "Сохранить роль" : "Подтвердить роль");
-    form.onsubmit = (event) => {
-      event.preventDefault();
-      submitProfile(form, "/api/roles", {id: user.id});
-    };
-  }
-}
-
-function reportingPanel() {
-  const {week, due, participants} = state.reporting;
-  const isManager = state.user.role === "manager";
-  const isAdmin = state.user.role === "admin";
-  add(content, "h2", "Отчётность");
-  add(content, "p", "Неделя с " + formatDate(week) + (due ? " · срок " + formatDate(due) : " · срок не назначен"));
-  if (isManager) {
-    const submitted = participants[0]?.submitted_at;
-    if (submitted) {
-      add(content, "p", "Отчёт сдан " + formatDate(submitted) +
-        (due && submitted.slice(0, 10) > due ? " · после срока" : ""));
       return;
     }
-    add(content, "p", "Проверьте задачи, пилоты и поручения. Если изменений нет, отчёт всё равно можно сдать.");
-    const button = add(content, "button", "Сдать отчёт");
-    button.onclick = async () => {
-      button.disabled = true;
-      message.textContent = "";
-      try {
-        await api("/api/reporting/submit", {week});
-        await refresh();
-        message.textContent = "Отчёт сдан.";
-      } catch (error) {
-        message.textContent = error.message;
-      } finally {
-        button.disabled = false;
-      }
-    };
-    return;
+    goTab(route.tab || "home");
   }
-  const pending = participants.filter((person) => !person.submitted_at);
-  add(content, "p", "Сдали " + (participants.length - pending.length) + " из " + participants.length);
-  const roster = add(content, "ul");
-  for (const person of participants) {
-    let status = "Не сдан";
-    if (person.submitted_at) {
-      status = "Сдан " + formatDate(person.submitted_at);
-      if (due && person.submitted_at.slice(0, 10) > due) status += " · после срока";
-    } else if (due && due < state.today) {
-      status = "Не сдан · просрочен";
-    }
-    if (isAdmin && !person.bot_connected) status += " · бот не запущен";
-    add(roster, "li", [person.department, person.name, status].filter(Boolean).join(" · "));
-  }
-  if (!isAdmin) return;
-  const form = add(content, "form");
-  field(form, "Срок сдачи за эту неделю", "due", due ?? "", {type: "date"});
-  const save = add(form, "button", "Сохранить срок и оповестить");
-  const remind = add(form, "button", "Напомнить тем, кто не сдал · " + pending.length);
-  remind.type = "button";
-  remind.disabled = !pending.length;
-
-  async function notify(action) {
-    save.disabled = true;
-    remind.disabled = true;
-    message.textContent = "Отправляем уведомления…";
-    try {
-      const result = await api("/api/reporting", {action, week, due: form.elements.due.value});
-      if (result.sent === undefined) {
-        message.textContent = "Дата не изменилась.";
-        return;
-      }
-      if (result.changed) await refresh();
-      message.textContent = (result.changed ? "Срок сохранён. " : "") +
-        `Отправлено: ${result.sent}. Ошибок: ${result.failed}. Без чата с ботом: ${result.unreachable}.`;
-    } catch (error) {
-      message.textContent = error.message;
-    } finally {
-      save.disabled = false;
-      remind.disabled = !pending.length;
-    }
-  }
-
-  form.onsubmit = (event) => {
-    event.preventDefault();
-    notify("reschedule");
-  };
-  remind.onclick = () => notify("remind");
-}
-
-function exportPanel() {
-  const role = state.user.role;
-  const form = add(content, "form");
-  add(form, "h2", "Выгрузка в Excel");
-  add(form, "p", "За период берётся последнее обновление каждой записи в выбранных датах. Без дат выгружаются текущие статусы.");
-  if (role === "ceo" || role === "admin") {
-    const departments = [...new Set(state.items.map((item) => item.department).filter(Boolean))]
-      .sort((a, b) => a.localeCompare(b, "ru"));
-    field(form, "Подразделение", "department", "", {optional: true,
-      choices: [["", "Все подразделения"], ...departments.map((dept) => [dept, dept])],
+  function openItem(item, from) {
+    const target = from || { name: "list", kind: item.kind, tab: TAB_OF[item.kind] };
+    go("detail", {
+      id: item.id,
+      tab: target.tab || TAB_OF[item.kind],
+      back: target,
     });
   }
-  field(form, "Тип записей", "kind", "", {optional: true,
-    choices: [["", "Все записи"], ...Object.entries(kinds)],
-  });
-  field(form, "Обновлены с", "start", "", {optional: true, type: "date"});
-  field(form, "Обновлены по", "end", "", {optional: true, type: "date"});
-  const button = add(form, "button", "Скачать Excel");
-  form.onsubmit = async (event) => {
-    event.preventDefault();
-    button.disabled = true;
-    message.textContent = "Готовим файл…";
-    try {
-      const file = await api("/api/export", Object.fromEntries(new FormData(form)), true);
-      const url = URL.createObjectURL(file);
-      form.querySelector("a")?.remove();
-      const link = add(form, "a", "Открыть файл Excel");
-      link.href = url;
-      link.download = "weekly-pulse.xlsx";
-      link.click();
-      setTimeout(() => {
-        if (!link.isConnected) URL.revokeObjectURL(url);
-      }, 60000);
-      message.textContent = "Файл готов.";
-    } catch (error) {
-      message.textContent = error.message;
-    } finally {
-      button.disabled = false;
+  function openEditor(kind, id, from) {
+    const target = from || { name: "list", kind, tab: TAB_OF[kind] };
+    go("edit", {
+      kind,
+      id: id || null,
+      tab: target.tab || TAB_OF[kind],
+      back: target,
+    });
+  }
+
+  /* ── theme ── */
+
+  function applyTheme() {
+    const scheme = themeChoice === "auto" ? webApp?.colorScheme || "auto" : themeChoice;
+    document.documentElement.dataset.theme = scheme;
+  }
+  function setTheme(value) {
+    themeChoice = value;
+    try { localStorage.setItem(THEME_KEY, value); } catch { /* optional */ }
+    applyTheme();
+  }
+
+  /* ── modal / toast ── */
+
+  function closeOverlay() {
+    overlay.hidden = true;
+    overlay.replaceChildren();
+  }
+  function openSheet(build) {
+    overlay.replaceChildren();
+    const sheet = el("div", "sheet");
+    build(sheet);
+    overlay.append(sheet);
+    overlay.hidden = false;
+    overlay.onclick = (event) => { if (event.target === overlay) closeOverlay(); };
+  }
+  function ask({ title, text, confirm = "Удалить", danger = true }) {
+    return new Promise((resolve) => {
+      openSheet((sheet) => {
+        sheet.append(el("h2", null, title));
+        if (text) sheet.append(el("p", null, text));
+        const actions = el("div", "sheet-actions");
+        actions.append(button("Отмена", "btn ghost", () => { closeOverlay(); resolve(false); }));
+        actions.append(button(confirm, "btn" + (danger ? " danger" : ""), () => { closeOverlay(); resolve(true); }));
+        sheet.append(actions);
+      });
+    });
+  }
+  function askComment(title, text) {
+    return new Promise((resolve) => {
+      openSheet((sheet) => {
+        sheet.append(el("h2", null, title));
+        sheet.append(el("p", null, text));
+        const label = el("label", "field");
+        label.append(el("span", null, "Причина удаления"));
+        const input = document.createElement("textarea");
+        input.maxLength = 500;
+        input.placeholder = "Например: дубль записи";
+        label.append(input);
+        sheet.append(label);
+        const actions = el("div", "sheet-actions");
+        actions.append(button("Отмена", "btn ghost", () => { closeOverlay(); resolve(null); }));
+        actions.append(button("Удалить", "btn danger", () => {
+          const value = input.value.trim();
+          if (!value) { input.focus(); return; }
+          closeOverlay();
+          resolve(value);
+        }));
+        sheet.append(actions);
+        setTimeout(() => input.focus(), 50);
+      });
+    });
+  }
+
+  /* ── screens ── */
+
+  function render() {
+    if (!state) return;
+    who.hidden = !state.user;
+    if (state.user) {
+      who.textContent = state.user.role
+        ? `${ROLES[state.user.role]} · ${state.user.name}`
+        : state.user.name;
     }
-  };
-}
+    if (!state.user || !state.user.role) {
+      tabbar.hidden = true;
+      view.replaceChildren();
+      if (state.user) renderPending(); else renderRegistration();
+      return;
+    }
 
-function render() {
-  sections.replaceChildren();
-  content.replaceChildren();
-  if (!state.user) {
-    identity.textContent = "";
-    return registration();
+    tabbar.hidden = false;
+    renderTabs();
+    const root = el("div", "screen");
+    view.replaceChildren(root);
+
+    const deep = ["detail", "edit", "users", "archive", "export"].includes(route.name);
+    if (webApp?.BackButton) {
+      if (deep) webApp.BackButton.show(); else webApp.BackButton.hide();
+    }
+
+    if (route.name === "home") renderHome(root);
+    else if (route.name === "list") renderList(root, route.kind);
+    else if (route.name === "detail") renderDetail(root, route.id);
+    else if (route.name === "edit") renderEditor(root, route.kind, route.id);
+    else if (route.name === "more") renderMore(root);
+    else if (route.name === "users") renderUsers(root);
+    else if (route.name === "archive") renderArchive(root);
+    else if (route.name === "export") renderExport(root);
+    else renderHome(root);
+
+    window.scrollTo(0, 0);
   }
-  const {name, department, role, requested_role: requested} = state.user;
-  identity.textContent = [roles[role] || "Заявка на доступ", name, department]
-    .filter(Boolean).join(" · ");
-  if (!role) {
-    add(content, "h2", "Заявка на рассмотрении");
-    add(content, "p", "Запрошенная роль: " + roles[requested] + ".");
-    add(content, "button", "Проверить статус").onclick = () => {
-      message.textContent = "";
-      refresh().catch((error) => { message.textContent = error.message; });
+
+  function renderTabs() {
+    const tabs = [
+      ["home", "Неделя", "home"],
+      ["pilots", "Пилоты", "target"],
+      ["tasks", "Задачи", "check"],
+      ["more", "Ещё", "more"],
+    ];
+    const active = route.tab || "home";
+    tabbar.replaceChildren();
+    for (const [key, label, iconName] of tabs) {
+      const tab = el("button", "tab");
+      tab.type = "button";
+      if (key === active) tab.setAttribute("aria-current", "page");
+      tab.append(icon(iconName), el("span", null, label));
+      tab.onclick = () => goTab(key);
+      tabbar.append(tab);
+    }
+  }
+
+  function renderHome(root) {
+    const leader = state.user.role !== "manager";
+    head(root, leader ? "Пульс" : "Моя неделя", { sub: "Неделя " + weekLabel(state.reporting.week) });
+    if (leader) leaderHome(root); else managerHome(root);
+  }
+
+  function managerHome(root) {
+    const report = state.reporting;
+    const me = report.participants[0];
+    const submitted = Boolean(me && me.submitted_at);
+    const card = el("section", "card report-card");
+    const line = el("div", "report-state " + (submitted ? "ok" : "warn"));
+    line.append(el("span", null, submitted ? "✓" : "•"));
+    line.append(el("span", null, submitted ? "Отчёт сдан" : "Отчёт не сдан"));
+    card.append(line);
+    if (submitted) {
+      card.append(el("p", "sub", "Сдан " + fmtStamp(me.submitted_at)));
+    } else if (report.due) {
+      card.append(el("p", "sub", "Срок: " + fmtLong(report.due)));
+    } else {
+      card.append(el("p", "sub", "Срок на эту неделю ещё не назначен"));
+    }
+    if (!submitted) {
+      card.append(button("Сдать отчёт", "btn block", submitReport));
+      card.append(el("p", "hint", "Если изменений нет, отчёт всё равно нужно сдать — это подтверждение, что неделя проверена."));
+    }
+    root.append(card);
+
+    const mine = state.items.filter((item) => item.kind !== "order");
+    const active = mine.filter((item) => item.status !== "Завершён");
+    const overdue = active.filter(isOverdue).length;
+    const week = active.filter((item) => dueBucket(item) === "week").length;
+    const blocked = active.filter((item) => item.status === "Заблокирован").length;
+    root.append(stats([[overdue, "просрочено"], [week, "на неделе"], [blocked, "заблокировано"]]));
+
+    const attention = active
+      .filter((item) => isOverdue(item) || item.status === "Заблокирован" || item.status === "Под риском")
+      .sort(attentionSort)
+      .slice(0, 4);
+    if (attention.length) {
+      sectionTitle(root, "Требует внимания");
+      root.append(itemList(attention, { name: "home", tab: "home" }));
+    } else if (!active.length) {
+      root.append(emptyBlock(
+        "Пока нет записей",
+        "Заведите пилот или задачу — они появятся на этой неделе.",
+        "Создать пилот",
+        () => openEditor("pilot", null, { name: "home", tab: "home" }),
+      ));
+    }
+  }
+
+  function leaderHome(root) {
+    const pilots = state.items.filter((item) => item.kind === "pilot");
+    const active = pilots.filter((item) => item.status !== "Завершён");
+    const pulse = el("section", "card");
+    pulse.append(el("h2", null, "Активные пилоты · " + active.length));
+    pulse.append(stats([
+      [active.filter((item) => item.status === "Заблокирован").length, "заблокировано"],
+      [active.filter((item) => item.status === "Под риском").length, "под риском"],
+      [active.filter((item) => item.status === "По плану").length, "по плану"],
+    ]));
+    root.append(pulse);
+
+    reportingCard(root);
+
+    const risk = active
+      .filter((item) => item.status === "Заблокирован" || item.status === "Под риском" || isOverdue(item))
+      .sort(attentionSort)
+      .slice(0, 5);
+    if (risk.length) {
+      sectionTitle(root, "Требует внимания");
+      root.append(itemList(risk, { name: "home", tab: "home" }));
+    } else if (!active.length) {
+      root.append(emptyBlock("Активных пилотов нет", "Как только руководители заведут пилоты, здесь появится пульс."));
+    }
+
+    if (state.user.role === "admin") {
+      const pending = (state.users || []).filter((user) => !user.role);
+      if (pending.length) {
+        const card = el("section", "card");
+        card.append(el("h2", null, "Заявки на доступ · " + pending.length));
+        const names = pending.slice(0, 3).map((user) => user.name).join(", ");
+        card.append(el("p", "hint", names + (pending.length > 3 ? " и ещё " + (pending.length - 3) : "")));
+        card.append(button("Открыть пользователей", "btn ghost block", () => {
+          go("users", { tab: "more", back: { name: "home", tab: "home" } });
+        }));
+        root.append(card);
+      }
+    }
+  }
+
+  function reportingCard(root) {
+    const report = state.reporting;
+    const total = report.participants.length;
+    const submitted = report.participants.filter((person) => person.submitted_at).length;
+    const pending = report.participants.filter((person) => !person.submitted_at);
+    const card = el("section", "card");
+    const top = el("div", "card-head");
+    top.append(el("h2", null, "Отчётность недели"), el("span", "muted", submitted + " из " + total));
+    card.append(top);
+
+    const bar = el("div", "bar" + (total && submitted === total ? " ok" : ""));
+    const fill = el("i");
+    fill.style.width = (total ? Math.round((submitted / total) * 100) : 0) + "%";
+    bar.append(fill);
+    card.append(bar);
+
+    card.append(el("p", "hint", report.due ? "Срок: " + fmtLong(report.due) : "Срок на неделю пока не назначен"));
+    if (pending.length) {
+      const names = pending.slice(0, 4).map((person) => person.name).join(", ");
+      card.append(el("p", "hint", "Не сдали: " + names + (pending.length > 4 ? " и ещё " + (pending.length - 4) : "")));
+    } else if (total) {
+      card.append(el("p", "hint", "Все руководители сдали отчёт."));
+    }
+
+    if (state.user.role === "admin") {
+      const form = el("form", "report-form");
+      const field = el("label", "field");
+      field.append(el("span", null, "Срок сдачи за эту неделю"));
+      const input = document.createElement("input");
+      input.type = "date";
+      input.name = "due";
+      input.value = report.due || "";
+      field.append(input);
+      form.append(field);
+      const actions = el("div", "report-actions");
+      const save = button("Сохранить срок", "btn ghost");
+      save.onclick = () => reschedule(input.value);
+      const remind = button("Напомнить · " + pending.length, "btn");
+      remind.disabled = !pending.length;
+      remind.onclick = () => remindPending(input.value);
+      actions.append(save, remind);
+      form.append(actions);
+      form.addEventListener("submit", (event) => event.preventDefault());
+      card.append(form);
+    }
+
+    root.append(card);
+  }
+
+  function itemList(items, from) {
+    const list = el("div", "list");
+    for (const item of items) list.append(itemCard(item, from));
+    return list;
+  }
+
+  function itemCard(item, from) {
+    const card = el("button", "item");
+    card.type = "button";
+    const top = el("div", "item-top");
+    top.append(el("div", "item-title", item.title));
+    top.append(statusChip(item.status));
+    card.append(top);
+    const meta = el("div", "item-meta");
+    meta.append(el("span", isOverdue(item) ? "overdue" : null, dueLabel(item)));
+    if (item.department) meta.append(el("span", null, item.department));
+    if (item.kind === "pilot" && item.stage) meta.append(el("span", null, item.stage));
+    card.append(meta);
+    card.onclick = () => openItem(item, from);
+    return card;
+  }
+
+  /* ── lists ── */
+
+  function renderList(root, kind) {
+    const all = state.items.filter((item) => item.kind === kind);
+    const active = all.filter((item) => item.status !== "Завершён");
+    const done = all.filter((item) => item.status === "Завершён");
+    const canCreate = (state.user.role === "manager" && kind !== "order") || (state.user.role === "ceo" && kind === "order");
+
+    const activeWord = active.length === 1 ? "активный" : "активных";
+    const doneWord = done.length === 1 ? "завершён" : "завершено";
+    head(root, KIND_PLURAL[kind], {
+      sub: all.length ? active.length + " " + activeWord + " · " + done.length + " " + doneWord : "",
+    });
+
+    if (canCreate) {
+      const create = button("＋ " + KIND_NEW[kind], "btn block list-action", () => {
+        openEditor(kind, null, { name: "list", kind, tab: route.tab });
+      });
+      root.append(create);
+    }
+
+    if (all.length > 4) {
+      const search = document.createElement("input");
+      search.className = "search";
+      search.type = "search";
+      search.placeholder = "Поиск по названию, отделу, ответственному";
+      search.value = query;
+      search.oninput = (event) => { query = event.target.value; paint(); };
+      root.append(search);
+    }
+
+    const filters = el("div", "segmented");
+    const options = [["all", "Все"], ["overdue", "Просрочено"], ["week", "На неделе"], ["later", "Позже"]];
+    const segButtons = [];
+    for (const [key, label] of options) {
+      const seg = button(label, "seg");
+      seg.setAttribute("aria-pressed", key === dueFilter ? "true" : "false");
+      seg.onclick = () => {
+        dueFilter = key;
+        for (const item of segButtons) item.setAttribute("aria-pressed", item === seg ? "true" : "false");
+        paint();
+      };
+      segButtons.push(seg);
+      filters.append(seg);
+    }
+    root.append(filters);
+
+    const rows = el("div", "list");
+    root.append(rows);
+    const footer = el("div");
+    root.append(footer);
+
+    const matches = (item) => {
+      if (!query.trim()) return true;
+      const needle = query.trim().toLowerCase();
+      return [item.title, item.owner, item.department, item.stage]
+        .filter(Boolean).some((value) => String(value).toLowerCase().includes(needle));
     };
-    return;
-  }
-  if (state.reporting_due && role === "manager") {
-    add(content, "p", "Срок отчётности: " + formatDate(state.reporting_due));
-  }
-  const tabs = role === "admin"
-    ? {users: "Пользователи", reporting: "Отчётность", ...kinds, archive: "Архив", export: "Экспорт"}
-    : {reporting: "Отчётность", ...kinds, ...(role === "manager" ? {archive: "Архив"} : {}), export: "Экспорт"};
-  if (!Object.hasOwn(tabs, section)) section = "pilot";
-  for (const [kind, label] of Object.entries(tabs)) {
-    const button = add(sections, "button", label);
-    button.setAttribute("aria-pressed", kind === section);
-    button.onclick = () => { section = kind; activeItem = undefined; message.textContent = ""; render(); };
-  }
-  if (section === "users") return usersPanel();
-  if (section === "reporting") return reportingPanel();
-  if (section === "export") return exportPanel();
-  if (section === "archive") {
-    add(content, "h2", "Удалённые задачи");
-    if (!state.archived.length) add(content, "p", "Удалённых задач пока нет.");
-    state.archived.forEach(card);
-    return;
-  }
-  if (activeItem !== undefined) return editor(activeItem);
-  if ((role === "ceo" && section === "order") || (role === "manager" && section !== "order")) {
-    const labels = {task: "Новая задача", pilot: "Новый пилот", order: "Выдать поручение"};
-    add(content, "button", labels[section]).onclick = () => { activeItem = {}; render(); };
-  }
-  let items = state.items.filter((item) => item.kind === section);
-  if (section === "pilot" && items.length) {
-    pilotFilters(items);
-    const order = {overdue: 0, week: 1, later: 2, complete: 3};
-    items = items.filter((item) => dueFilter === "all" || dueBucket(item) === dueFilter)
-      .sort((a, b) => order[dueBucket(a)] - order[dueBucket(b)] || a.due.localeCompare(b.due));
-  }
-  if (!items.length) add(content, "p", "В этом разделе пока нет записей.");
-  items.forEach(card);
-}
 
-async function refresh() {
-  const next = await api("/api/state");
-  if (state?.user?.role !== next.user?.role) {
-    activeItem = undefined;
-    if (next.user?.role === "manager") section = "reporting";
-  }
-  state = next;
-  render();
-}
+    function paint() {
+      rows.replaceChildren();
+      footer.replaceChildren();
+      const bucket = (item) => dueBucket(item);
+      const visible = active
+        .filter((item) => dueFilter === "all" || bucket(item) === dueFilter)
+        .filter(matches)
+        .sort(sortItems);
+      for (const item of visible) {
+        rows.append(itemCard(item, { name: "list", kind, tab: route.tab }));
+      }
+      if (!visible.length) {
+        rows.append(emptyBlock(
+          all.length ? "Ничего не найдено" : "Пока нет записей",
+          all.length ? "Попробуйте другой фильтр или запрос." : "Создайте первую запись — она появится здесь.",
+        ));
+      }
+      if (done.length) {
+        const toggle = button(
+          (showDone ? "Скрыть" : "Показать") + " завершённые · " + done.length,
+          "btn text",
+        );
+        toggle.onclick = () => { showDone = !showDone; paint(); };
+        footer.append(toggle);
+        if (showDone) {
+          for (const item of done.filter(matches)) {
+            rows.append(itemCard(item, { name: "list", kind, tab: route.tab }));
+          }
+        }
+      }
+    }
 
-if (!webApp?.initData) {
-  message.textContent = "Откройте «Пульс недели» через кнопку в Telegram-боте.";
-} else {
-  webApp.ready();
-  webApp.expand();
-  message.textContent = "";
-  refresh().catch((error) => { message.textContent = error.message; });
-}
+    paint();
+  }
+
+  /* ── detail ── */
+
+  function renderDetail(root, id) {
+    const item = [...state.items, ...state.archived].find((entry) => entry.id === id);
+    if (!item) {
+      goTab(route.tab || "home");
+      return;
+    }
+    head(root, item.title, { back });
+
+    const chips = el("div", "chips");
+    chips.append(statusChip(item.status));
+    if (isOverdue(item)) chips.append(el("span", "chip s2", "Просрочен"));
+    root.append(chips);
+
+    const meta = el("p", "meta-line");
+    meta.append(el("span", null, KIND[item.kind]));
+    if (item.department) meta.append(el("span", null, item.department));
+    if (item.owner) meta.append(el("span", null, "Ответственный: " + item.owner));
+    root.append(meta);
+
+    if (item.kind === "pilot") {
+      const idx = Math.max(0, STAGES.indexOf(item.stage));
+      const steps = el("div", "steps");
+      STAGE_SHORT.forEach((label, i) => {
+        const step = el("div", "step" + (i < idx ? " done" : i === idx ? " cur" : ""));
+        step.append(el("i"), el("span", null, label));
+        steps.append(step);
+      });
+      root.append(steps);
+
+      if (item.goal) {
+        const card = el("section", "card");
+        card.append(el("h3", null, "Цель пилота"), el("p", null, item.goal));
+        root.append(card);
+      }
+      if (item.criteria) {
+        const card = el("section", "card");
+        card.append(el("h3", null, "Критерии успешности"));
+        const list = el("ul");
+        for (const line of item.criteria.split("\n").filter((value) => value.trim())) {
+          list.append(el("li", null, line));
+        }
+        card.append(list);
+        root.append(card);
+      }
+      if (item.metric) {
+        const card = el("section", "card");
+        card.append(el("h3", null, "Показатель"));
+        const kv = el("div", "kv");
+        kv.append(el("span", null, item.metric), el("b", null, item.actual + " из " + item.target));
+        card.append(kv);
+        const bar = el("div", "bar");
+        const fill = el("i");
+        fill.style.width = Math.min(100, Math.round((item.actual / item.target) * 100)) + "%";
+        bar.append(fill);
+        card.append(bar);
+        root.append(card);
+      }
+    }
+
+    if (item.note) {
+      const card = el("section", "card");
+      card.append(el("h3", null, "Комментарий"), el("p", null, item.note));
+      root.append(card);
+    }
+
+    const history = el("details", "card");
+    const summary = el("summary", null, "История обновлений · " + item.history.length);
+    history.append(summary);
+    const timeline = el("div", "timeline");
+    for (const entry of item.history.slice(0, 10)) {
+      const row = el("div", "timeline-item");
+      row.append(el("b", null, fmtStamp(entry.at) + " · " + entry.status));
+      if (entry.note) row.append(el("span", null, entry.note));
+      timeline.append(row);
+    }
+    history.append(timeline);
+    root.append(history);
+
+    if (item.deletion) {
+      const banner = el("div", "banner danger");
+      banner.append(el("b", null, "Задача удалена"));
+      banner.append(el("p", null, fmtStamp(item.deletion.at) + " · " + item.deletion.actor));
+      banner.append(el("p", null, item.deletion.comment));
+      root.append(banner);
+      return;
+    }
+
+    const own = item.owner === state.user.name && (item.department || "") === (state.user.department || "");
+    const canEdit = state.user.role === "manager" && own;
+    const canDelete = item.kind === "task" && (state.user.role === "admin" || (state.user.role === "manager" && own));
+    if (canEdit || canDelete) {
+      const actions = el("div", "form-actions");
+      if (canEdit) {
+        actions.append(button("Обновить", "btn block", () => {
+          openEditor(item.kind, item.id, { name: "detail", id: item.id, tab: route.tab });
+        }));
+      }
+      if (canDelete) {
+        actions.append(button("Удалить задачу", "btn ghost block", () => deleteTask(item)));
+      }
+      root.append(actions);
+    }
+  }
+
+  /* ── editor ── */
+
+  function renderEditor(root, kind, id) {
+    const item = id ? [...state.items, ...state.archived].find((entry) => entry.id === id) : null;
+    const isNew = !item;
+    head(root, isNew ? KIND_NEW[kind] : "Обновление", { back, sub: KIND[kind] });
+
+    const form = el("form", "card");
+    const title = document.createElement("input");
+    title.name = "title";
+    title.required = true;
+    title.maxLength = 160;
+    title.value = item?.title || "";
+    field(form, "Название", title, true);
+
+    const due = document.createElement("input");
+    due.name = "due";
+    due.type = "date";
+    due.required = true;
+    due.value = item?.due || "";
+    field(form, "Срок реализации", due, true);
+
+    if (state.user.role === "ceo" && kind === "order") {
+      const owner = document.createElement("select");
+      owner.name = "ownerId";
+      owner.required = true;
+      const placeholder = document.createElement("option");
+      placeholder.value = "";
+      placeholder.textContent = "Выберите руководителя";
+      owner.append(placeholder);
+      for (const manager of state.managers) {
+        const option = document.createElement("option");
+        option.value = manager.id;
+        option.textContent = manager.department ? manager.name + " · " + manager.department : manager.name;
+        owner.append(option);
+      }
+      owner.value = "";
+      field(form, "Руководитель", owner, true);
+    }
+
+    const status = document.createElement("select");
+    status.name = "status";
+    for (const value of STATUS) {
+      const option = document.createElement("option");
+      option.value = value;
+      option.textContent = value;
+      status.append(option);
+    }
+    status.value = item?.status || STATUS[0];
+    field(form, "Текущий статус", status, true);
+
+    if (kind === "pilot") {
+      const goal = document.createElement("textarea");
+      goal.name = "goal";
+      goal.required = true;
+      goal.maxLength = 300;
+      goal.value = item?.goal || "";
+      field(form, "Цель пилота", goal, true);
+
+      const criteria = document.createElement("textarea");
+      criteria.name = "criteria";
+      criteria.required = true;
+      criteria.maxLength = 700;
+      criteria.value = item?.criteria || "";
+      field(form, "Критерии успешности — по одному на строку", criteria, true);
+
+      const metric = el("fieldset");
+      metric.append(el("legend", null, "Измеримый критерий (необязательно)"));
+      for (const [name, label, maxLength, value] of [
+        ["metric", "Показатель", 120, item?.metric || ""],
+        ["actual", "Факт", 9, item?.actual ?? ""],
+        ["target", "Цель", 9, item?.target ?? ""],
+      ]) {
+        const input = document.createElement("input");
+        input.name = name;
+        input.maxLength = maxLength;
+        input.value = value;
+        field(metric, label, input, false);
+      }
+      form.append(metric);
+
+      const stage = document.createElement("select");
+      stage.name = "stage";
+      for (const value of STAGES) {
+        const option = document.createElement("option");
+        option.value = value;
+        option.textContent = value;
+        stage.append(option);
+      }
+      stage.value = item?.stage || STAGES[0];
+      field(form, "Этап пилота", stage, true);
+    }
+
+    const note = document.createElement("textarea");
+    note.name = "note";
+    note.maxLength = 500;
+    note.value = item?.note || "";
+    field(form, "Что изменилось, следующий шаг или риск", note, false);
+
+    form.addEventListener("submit", async (event) => {
+      event.preventDefault();
+      if (busy) return;
+      busy = true;
+      save.disabled = true;
+      cancel.disabled = true;
+      const data = Object.fromEntries(new FormData(form));
+      const body = {
+        kind,
+        title: data.title,
+        due: data.due,
+        status: data.status,
+        note: data.note || "",
+      };
+      if (item) body.id = item.id;
+      if (state.user.role === "ceo" && kind === "order") body.ownerId = data.ownerId;
+      if (kind === "pilot") {
+        body.goal = data.goal;
+        body.criteria = data.criteria;
+        body.metric = data.metric || "";
+        body.actual = data.actual || "";
+        body.target = data.target || "";
+        body.stage = data.stage;
+      }
+      try {
+        const result = await api("/api/items", body);
+        state = await api("/api/state");
+        toast("Сохранено");
+        go("detail", { id: result.id, tab: TAB_OF[kind], back: { name: "list", kind, tab: TAB_OF[kind] } });
+      } catch (error) {
+        toast(error.message, "error");
+      } finally {
+        busy = false;
+        save.disabled = false;
+        cancel.disabled = false;
+      }
+    });
+
+    const actions = el("div", "form-actions");
+    const save = button("Сохранить", "btn block");
+    save.type = "submit";
+    const cancel = button("Отмена", "btn ghost block", back);
+    actions.append(save, cancel);
+    form.append(actions);
+    root.append(form);
+  }
+
+  function field(parent, label, input, required) {
+    const wrapper = el("label", "field");
+    const caption = el("span", null, label);
+    if (required) caption.append(el("em", null, " *"));
+    wrapper.append(caption, input);
+    parent.append(wrapper);
+    return input;
+  }
+
+  /* ── users / archive / export / more ── */
+
+  function renderUsers(root) {
+    if (state.user.role !== "admin") {
+      go("more", { tab: "more" });
+      return;
+    }
+    head(root, "Пользователи", { back: () => go("more", { tab: "more" }), sub: "Заявки подтверждает администратор" });
+    const users = [...(state.users || [])].sort((a, b) =>
+      Number(Boolean(a.role)) - Number(Boolean(b.role)) || a.name.localeCompare(b.name, "ru"));
+    for (const user of users) {
+      const card = el("section", "card");
+      const top = el("div", "item-top");
+      top.append(el("div", "item-title", user.name));
+      if (!user.role) top.append(el("span", "chip s1", "Заявка"));
+      card.append(top);
+      const meta = [user.department, user.role ? ROLES[user.role] : "просит: " + ROLES[user.requested_role]];
+      card.append(el("p", "hint", meta.filter(Boolean).join(" · ")));
+      const form = el("form", "role-form");
+      const select = document.createElement("select");
+      select.name = "role";
+      for (const [key, label] of Object.entries(ROLES)) {
+        const option = document.createElement("option");
+        option.value = key;
+        option.textContent = label;
+        select.append(option);
+      }
+      select.value = user.role || user.requested_role;
+      form.append(select);
+      const save = button(user.role ? "Сохранить" : "Подтвердить", "btn ghost");
+      save.onclick = async () => {
+        save.disabled = true;
+        try {
+          await api("/api/roles", { id: user.id, role: select.value });
+          state = await api("/api/state");
+          toast("Роль обновлена");
+          render();
+        } catch (error) {
+          toast(error.message, "error");
+        } finally {
+          save.disabled = false;
+        }
+      };
+      form.append(save);
+      form.addEventListener("submit", (event) => event.preventDefault());
+      card.append(form);
+      card.append(el("p", "hint", "Telegram ID " + user.id));
+      root.append(card);
+    }
+  }
+
+  function renderArchive(root) {
+    if (state.user.role === "ceo") {
+      go("more", { tab: "more" });
+      return;
+    }
+    head(root, "Архив", { back: () => go("more", { tab: "more" }) });
+    if (!state.archived.length) {
+      root.append(emptyBlock("Архив пуст", "Удалённые задачи появятся здесь вместе с причиной."));
+      return;
+    }
+    const list = el("div", "list");
+    for (const item of state.archived) {
+      const card = el("button", "item");
+      card.type = "button";
+      const top = el("div", "item-top");
+      top.append(el("div", "item-title", item.title));
+      top.append(statusChip(item.status));
+      card.append(top);
+      const meta = el("div", "item-meta");
+      meta.append(el("span", null, "Удалено " + fmtStamp(item.deletion.at)));
+      meta.append(el("span", null, item.deletion.actor));
+      card.append(meta);
+      card.onclick = () => openItem(item, { name: "archive", tab: "more" });
+      list.append(card);
+    }
+    root.append(list);
+  }
+
+  function renderExport(root) {
+    head(root, "Экспорт в Excel", { back: () => go("more", { tab: "more" }) });
+    const form = el("form", "card");
+    if (state.user.role === "ceo" || state.user.role === "admin") {
+      const departments = [...new Set(state.items.map((item) => item.department).filter(Boolean))]
+        .sort((a, b) => a.localeCompare(b, "ru"));
+      const select = document.createElement("select");
+      select.name = "department";
+      const all = document.createElement("option");
+      all.value = "";
+      all.textContent = "Все подразделения";
+      select.append(all);
+      for (const department of departments) {
+        const option = document.createElement("option");
+        option.value = department;
+        option.textContent = department;
+        select.append(option);
+      }
+      field(form, "Подразделение", select, false);
+    }
+    const kind = document.createElement("select");
+    kind.name = "kind";
+    const allKinds = document.createElement("option");
+    allKinds.value = "";
+    allKinds.textContent = "Все записи";
+    kind.append(allKinds);
+    for (const [key, label] of Object.entries(KIND)) {
+      const option = document.createElement("option");
+      option.value = key;
+      option.textContent = label;
+      kind.append(option);
+    }
+    field(form, "Тип записей", kind, false);
+
+    const start = document.createElement("input");
+    start.type = "date";
+    start.name = "start";
+    field(form, "Обновлены с", start, false);
+
+    const end = document.createElement("input");
+    end.type = "date";
+    end.name = "end";
+    field(form, "Обновлены по", end, false);
+
+    form.append(el("p", "hint", "За период берётся последнее обновление каждой записи в выбранных датах. Без дат выгружаются текущие статусы."));
+
+    const download = button("Скачать Excel", "btn block");
+    download.type = "submit";
+    form.append(download);
+
+    form.addEventListener("submit", async (event) => {
+      event.preventDefault();
+      download.disabled = true;
+      try {
+        const blob = await api("/api/export", Object.fromEntries(new FormData(form)), true);
+        const url = URL.createObjectURL(blob);
+        const link = document.createElement("a");
+        link.href = url;
+        link.download = "weekly-pulse.xlsx";
+        link.click();
+        toast("Файл готов");
+        setTimeout(() => URL.revokeObjectURL(url), 60000);
+      } catch (error) {
+        toast(error.message, "error");
+      } finally {
+        download.disabled = false;
+      }
+    });
+    root.append(form);
+  }
+
+  function renderMore(root) {
+    head(root, "Ещё");
+    const role = state.user.role;
+    const orders = state.items.filter((item) => item.kind === "order").length;
+    const rows = [];
+    rows.push(["Поручения", "order", orders ? String(orders) : "", () => {
+      query = "";
+      dueFilter = "all";
+      showDone = false;
+      go("list", { kind: "order", tab: "more" });
+    }]);
+    if (role !== "ceo") {
+      rows.push(["Архив", "archive", String(state.archived.length || ""), () => {
+        go("archive", { tab: "more", back: { name: "more", tab: "more" } });
+      }]);
+    }
+    if (role === "admin") {
+      const pending = (state.users || []).filter((user) => !user.role).length;
+      rows.push(["Пользователи", "users", pending ? String(pending) : "", () => {
+        go("users", { tab: "more", back: { name: "more", tab: "more" } });
+      }]);
+    }
+    rows.push(["Экспорт", "export", "", () => {
+      go("export", { tab: "more", back: { name: "more", tab: "more" } });
+    }]);
+
+    for (const [label, iconName, count, action] of rows) {
+      const row = el("button", "list-row");
+      row.type = "button";
+      row.append(icon(iconName), el("span", null, label));
+      if (count) row.append(el("span", "count", count));
+      row.append(el("span", "chev", "›"));
+      row.onclick = action;
+      root.append(row);
+    }
+
+    const themeCard = el("section", "card");
+    themeCard.append(el("h2", null, "Оформление"));
+    const label = el("label", "field");
+    label.append(el("span", null, "Тема"));
+    const select = document.createElement("select");
+    for (const [value, text] of [["auto", "Системная"], ["light", "Светлая"], ["dark", "Тёмная"]]) {
+      const option = document.createElement("option");
+      option.value = value;
+      option.textContent = text;
+      select.append(option);
+    }
+    select.value = themeChoice;
+    select.onchange = () => setTheme(select.value);
+    label.append(select);
+    themeCard.append(label);
+    root.append(themeCard);
+
+    const about = el("section", "card");
+    about.append(el("h2", null, "О приложении"));
+    about.append(el("p", "hint", "Пульс недели — прототип трекера задач, пилотов и поручений в Telegram."));
+    about.append(el("p", "hint", "Роль: " + ROLES[role] + " · " + state.user.name));
+    root.append(about);
+  }
+
+  /* ── registration ── */
+
+  function renderRegistration() {
+    head(view, "Регистрация", { sub: "Заявка на доступ к «Пульсу недели»" });
+    const form = el("form", "card");
+    const name = document.createElement("input");
+    name.name = "name";
+    name.required = true;
+    name.maxLength = 100;
+    field(form, "Имя", name, true);
+
+    const department = document.createElement("input");
+    department.name = "department";
+    department.required = true;
+    department.maxLength = 120;
+    field(form, "Подразделение", department, true);
+
+    const role = document.createElement("select");
+    role.name = "role";
+    role.required = true;
+    const placeholder = document.createElement("option");
+    placeholder.value = "";
+    placeholder.textContent = "Выберите роль";
+    role.append(placeholder);
+    for (const [key, label] of Object.entries(ROLES)) {
+      const option = document.createElement("option");
+      option.value = key;
+      option.textContent = label;
+      role.append(option);
+    }
+    field(form, "Желаемая роль", role, true);
+
+    const submit = button("Отправить заявку", "btn block");
+    submit.type = "submit";
+    form.append(submit);
+
+    form.addEventListener("submit", async (event) => {
+      event.preventDefault();
+      submit.disabled = true;
+      try {
+        await api("/api/register", Object.fromEntries(new FormData(form)));
+        state = await api("/api/state");
+        toast("Заявка отправлена");
+        render();
+      } catch (error) {
+        toast(error.message, "error");
+      } finally {
+        submit.disabled = false;
+      }
+    });
+    view.append(form);
+  }
+
+  function renderPending() {
+    head(view, "Заявка на рассмотрении", {
+      sub: "Запрошенная роль: " + (ROLES[state.user.requested_role] || "—"),
+    });
+    view.append(el("p", "hint", "Администратор подтвердит доступ. После этого откройте приложение заново или нажмите «Проверить статус»."));
+    const check = button("Проверить статус", "btn block");
+    check.onclick = async () => {
+      check.disabled = true;
+      try {
+        await reload();
+      } catch (error) {
+        toast(error.message, "error");
+      } finally {
+        check.disabled = false;
+      }
+    };
+    view.append(check);
+  }
+
+  function renderNoAuth() {
+    view.replaceChildren();
+    head(view, "Пульс недели");
+    const card = el("section", "card");
+    card.append(el("p", null, "Откройте приложение через кнопку в Telegram-боте — в браузере вход недоступен."));
+    view.append(card);
+  }
+
+  /* ── actions ── */
+
+  async function submitReport() {
+    try {
+      await api("/api/reporting/submit", { week: state.reporting.week });
+      await reload();
+      toast("Отчёт сдан");
+    } catch (error) {
+      toast(error.message, "error");
+    }
+  }
+
+  async function reschedule(due) {
+    if (!due) {
+      toast("Выберите дату", "error");
+      return;
+    }
+    try {
+      const result = await api("/api/reporting", { action: "reschedule", week: state.reporting.week, due });
+      if (result.changed) {
+        await reload();
+        toast("Срок обновлён");
+      } else {
+        toast("Дата не изменилась");
+      }
+    } catch (error) {
+      toast(error.message, "error");
+    }
+  }
+
+  async function remindPending(due) {
+    try {
+      const result = await api("/api/reporting", { action: "remind", week: state.reporting.week, due });
+      toast(`Отправлено: ${result.sent} · ошибок: ${result.failed} · без чата: ${result.unreachable}`);
+      await reload();
+    } catch (error) {
+      toast(error.message, "error");
+    }
+  }
+
+  async function deleteTask(item) {
+    const comment = await askComment(
+      "Удалить задачу?",
+      "Задача уйдёт в архив, напоминания остановятся. История сохранится.",
+    );
+    if (!comment) return;
+    try {
+      await api("/api/items/delete", { id: item.id, comment });
+      await reload();
+      toast("Задача в архиве");
+      goTab("tasks");
+    } catch (error) {
+      toast(error.message, "error");
+    }
+  }
+
+  /* ── boot ── */
+
+  webApp?.ready();
+  webApp?.expand();
+  webApp?.onEvent?.("themeChanged", applyTheme);
+  webApp?.BackButton?.onClick(back);
+  applyTheme();
+
+  document.addEventListener("keydown", (event) => {
+    if (event.key === "Escape" && !overlay.hidden) closeOverlay();
+  });
+
+  document.addEventListener("visibilitychange", () => {
+    if (document.hidden || !state?.user?.role) return;
+    if (route.name === "home" || route.name === "list") {
+      api("/api/state").then((next) => { state = next; render(); }).catch(() => {});
+    }
+  });
+
+  if (!webApp?.initData) {
+    renderNoAuth();
+  } else {
+    api("/api/state")
+      .then((next) => { state = next; render(); })
+      .catch((error) => {
+        view.replaceChildren();
+        const card = el("section", "card");
+        card.append(el("h2", null, "Не удалось загрузить"));
+        card.append(el("p", "hint", error.message));
+        card.append(button("Повторить", "btn block", () => location.reload()));
+        view.append(card);
+      });
+  }
+})();
