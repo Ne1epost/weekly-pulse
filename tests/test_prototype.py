@@ -11,7 +11,7 @@ class PrototypeTest(unittest.TestCase):
     def test_prototype_covers_key_screens(self):
         for marker in ("Моя неделя", "Пилоты", "Дашборд", "Отдел", "Комментарии",
                        "Черновик", "Календарь", "Подписка на календарь", "Pulse Dark",
-                       "Меню бота", "На весь экран", "Cloudflare", "Начальник управления", "Мои статусы"):
+                       "Меню бота", "На весь экран", "Cloudflare", "Начальник управления", "Мои статусы", "Завершённые"):
             self.assertIn(marker, self.html)
 
     def test_desktop_prototype_layout(self):

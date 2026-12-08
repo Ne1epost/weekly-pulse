@@ -42,8 +42,7 @@
   let state = null;
   let route = { name: "home", tab: "home" };
   let query = "";
-  let dueFilter = "all";
-  let showDone = false;
+  let dueFilter = "active";
   let busy = false;
   let calendarUrl = null;
   let forcedWide = false;
@@ -256,8 +255,7 @@
   }
   function goTab(tab) {
     query = "";
-    dueFilter = "all";
-    showDone = false;
+    dueFilter = "active";
     route = tabRoute(tab);
     render();
   }
@@ -1026,7 +1024,7 @@
     }
 
     const filters = el("div", "segmented");
-    const options = [["all", "Все"], ["overdue", "Просрочено"], ["week", "На неделе"], ["later", "Позже"]];
+    const options = [["active", "Активные"], ["overdue", "Просрочено"], ["week", "На неделе"], ["later", "Позже"], ["done", "Завершённые"]];
     const segButtons = [];
     for (const [key, label] of options) {
       const seg = button(label, "seg");
@@ -1043,8 +1041,6 @@
 
     const rows = el("div", "list");
     root.append(rows);
-    const footer = el("div");
-    root.append(footer);
 
     const matches = (item) => {
       if (!query.trim()) return true;
@@ -1055,12 +1051,10 @@
 
     function paint() {
       rows.replaceChildren();
-      footer.replaceChildren();
-      const bucket = (item) => dueBucket(item);
-      const visible = active
-        .filter((item) => dueFilter === "all" || bucket(item) === dueFilter)
-        .filter(matches)
-        .sort(sortItems);
+      const pool = dueFilter === "done"
+        ? done
+        : active.filter((item) => dueFilter === "active" || dueBucket(item) === dueFilter);
+      const visible = pool.filter(matches).sort(sortItems);
       for (const item of visible) {
         rows.append(itemCard(item, { name: "list", kind, tab: route.tab }));
       }
@@ -1069,19 +1063,6 @@
           all.length ? "Ничего не найдено" : "Пока нет записей",
           all.length ? "Попробуйте другой фильтр или запрос." : "Создайте первую запись — она появится здесь.",
         ));
-      }
-      if (done.length) {
-        const toggle = button(
-          (showDone ? "Скрыть" : "Показать") + " завершённые · " + done.length,
-          "btn text",
-        );
-        toggle.onclick = () => { showDone = !showDone; paint(); };
-        footer.append(toggle);
-        if (showDone) {
-          for (const item of done.filter(matches)) {
-            rows.append(itemCard(item, { name: "list", kind, tab: route.tab }));
-          }
-        }
       }
     }
 
@@ -1480,6 +1461,25 @@
     head(root, "Пользователи", { back: () => go("more", { tab: "more" }), sub: "Заявки подтверждает администратор" });
     const users = [...(state.users || [])].sort((a, b) =>
       Number(Boolean(a.role)) - Number(Boolean(b.role)) || a.name.localeCompare(b.name, "ru"));
+    const cards = [];
+    const search = document.createElement("input");
+    search.className = "search";
+    search.type = "search";
+    search.placeholder = "Поиск по имени, отделу, роли";
+    search.setAttribute("aria-label", "Поиск участников");
+    const noMatch = el("p", "hint", "Никого не найдено");
+    noMatch.hidden = true;
+    if (users.length > 4) root.append(search);
+    search.oninput = () => {
+      const needle = search.value.trim().toLowerCase();
+      let shown = 0;
+      for (const card of cards) {
+        const hit = !needle || card.dataset.search.includes(needle);
+        card.hidden = !hit;
+        if (hit) shown += 1;
+      }
+      noMatch.hidden = shown > 0;
+    };
     for (const user of users) {
       const card = el("section", "card");
       const top = el("div", "item-top");
@@ -1540,8 +1540,12 @@
         card.append(actions);
       }
       card.append(el("p", "hint", "Telegram ID " + user.id));
+      card.dataset.search = [user.name, user.department, ROLES[user.role] || ROLES[user.requested_role] || ""]
+        .join(" ").toLowerCase();
+      cards.push(card);
       root.append(card);
     }
+    root.append(noMatch);
   }
 
   function renderArchive(root) {
