@@ -148,7 +148,7 @@
   .stats { display: grid; grid-template-columns: repeat(3, 1fr); gap: 7px; margin-bottom: 10px; }
   .stat { background: var(--surface-2); border-radius: 11px; padding: 9px 11px; }
   .stat b { display: block; font-size: 20px; line-height: 1.1; }
-  .stat span { display: block; color: var(--muted); font-size: 10.5px; margin-top: 2px; white-space: nowrap; }
+  .stat span { display: block; color: var(--muted); font-size: 11.5px; margin-top: 2px; line-height: 1.2; }
 
   .chip { display: inline-flex; align-items: center; gap: 5px; padding: 3px 8px; border-radius: 99px; font-size: 11px; font-weight: 650; white-space: nowrap; }
   .chip::before { content: ""; width: 5px; height: 5px; border-radius: 50%; background: currentColor; }
@@ -189,6 +189,9 @@
   textarea { resize: vertical; }
   .note-input { min-height: 40px; margin-bottom: 7px; }
   .draft-status { min-height: 16px; margin: 1px 0 7px; }
+  .report-submit { position: sticky; bottom: 64px; z-index: 5; box-shadow: 0 -10px 24px color-mix(in srgb, var(--bg) 70%, transparent); }
+  details.note-person summary { cursor: pointer; font-weight: 650; }
+  details.note-person[open] summary { margin-bottom: 6px; }
 
   .chips { display: flex; flex-wrap: wrap; gap: 6px; margin: 0 0 10px; }
   .meta-line { display: flex; flex-wrap: wrap; gap: 3px 9px; color: var(--muted); font-size: 12px; margin-bottom: 10px; }
@@ -718,8 +721,8 @@
       <h3>Задачи на следующую неделю</h3>
       ${next.map((value, i) => `<textarea class="note-input" maxlength="300" placeholder="Задача ${i + 1}" aria-label="Задача ${i + 1}">${esc(value)}</textarea>`).join("")}
       <p class="hint draft-status" id="draftStatus">Черновик восстановлен</p>
-      <button class="btn block" data-act="submit">Сдать отчёт</button>
-      <p class="hint" style="margin-top:8px">Если изменений нет, отчёт всё равно нужно сдать — это подтверждение, что неделя проверена.</p>`;
+      <p class="hint" style="margin-top:8px">Если изменений нет, отчёт всё равно нужно сдать — это подтверждение, что неделя проверена.</p>
+      <button class="btn block report-submit" data-act="submit">Сдать отчёт</button>`;
     const read = `${state.report ? `<p class="hint" style="margin:2px 0 8px">Сдан ${esc(state.report.at)}</p>${notesRead(state.report)}` : `<p class="hint">Отчёт пока не сдан.</p>`}`;
     return `${pageHead("Моя неделя", "Неделя " + WEEK)}
       ${state.skin === "neon" ? weekStrip() : ""}
@@ -745,12 +748,10 @@
           ? `<div class="report-hero">${ringHTML(1, 2, "сдали")}</div>`
           : `<div class="bar" style="margin:8px 0 6px"><i style="width:50%"></i></div>`}
         <p class="hint">Не сдали: Олег</p>
-        <details class="notes" style="margin-top:8px">
-          <summary style="cursor:pointer;font-weight:600;font-size:13px">Отчёты 3+3 · 1</summary>
-          <div style="margin-top:8px">
-            <b style="font-size:13px">Мария · Розница</b>
-            ${notesRead(state.submitted && state.report ? state.report : DEMO.draft)}
-          </div>
+        <h3 style="margin-top:12px">Отчёты 3+3</h3>
+        <details class="note-person">
+          <summary style="cursor:pointer;font-weight:650;font-size:13px">Мария · Розница</summary>
+          ${notesRead(state.submitted && state.report ? state.report : DEMO.draft)}
         </details>
       </section>
       <h2 class="section-title">Требует внимания</h2>

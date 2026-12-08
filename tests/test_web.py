@@ -11,7 +11,7 @@ class WebShellTest(unittest.TestCase):
         js = (ROOT / "web" / "app.js").read_text(encoding="utf-8")
         for marker in ("sidebar", "rotate", "wideBtn", "widebar"):
             self.assertIn(marker, html)
-        for marker in ("kpi-grid", "wb-search", "week-strip"):
+        for marker in ("kpi-grid", "wb-search", "week-strip", "wb-suggest", "report-submit"):
             self.assertIn(marker, css + js)
         for marker in ("enterWideMode", "requestFullscreen", "lockOrientation", "syncWide"):
             self.assertIn(marker, js)
