@@ -8,6 +8,7 @@
   const toastEl = document.getElementById("toast");
   const haptic = () => { try { webApp?.HapticFeedback?.impactOccurred?.("light"); } catch { /* необязательно */ } };
   const sidebar = document.getElementById("sidebar");
+  const widebar = document.getElementById("widebar");
   const rotate = document.getElementById("rotate");
   const wideBtn = document.getElementById("wideBtn");
 
@@ -165,6 +166,10 @@
       wrap.append(list);
     }
     parent.append(wrap);
+  }
+
+  function statusIndex(status) {
+    return STATUS.indexOf(status);
   }
 
   function statusChip(status) {
@@ -464,11 +469,139 @@
     sidebar.append(foot);
   }
 
+  function weekStrip() {
+    const start = new Date(state.reporting.week + "T00:00:00Z");
+    const names = ["Пн", "Вт", "Ср", "Чт", "Пт", "Сб", "Вс"];
+    const strip = el("div", "week-strip");
+    for (let i = 0; i < 7; i += 1) {
+      const day = new Date(start);
+      day.setUTCDate(start.getUTCDate() + i);
+      const iso = day.toISOString().slice(0, 10);
+      const cell = el("div", "week-day" + (iso === state.today ? " active" : ""));
+      cell.append(el("span", null, names[i]), el("b", null, String(day.getUTCDate())));
+      if (state.reporting.due === iso) cell.append(el("i", "dot"));
+      strip.append(cell);
+    }
+    return strip;
+  }
+
+  function kpiGrid(rows) {
+    const grid = el("div", "kpi-grid");
+    for (const [value, label] of rows) {
+      const box = el("div", "kpi");
+      box.append(el("b", null, value), el("span", null, label));
+      grid.append(box);
+    }
+    return grid;
+  }
+
+  function reportRing(value, total) {
+    const ring = el("div", "ring-wide");
+    ring.style.setProperty("--p", String(total ? Math.round((value / total) * 100) : 0));
+    ring.dataset.label = value + "/" + total;
+    return ring;
+  }
+
+  function renderWidebar() {
+    widebar.replaceChildren();
+    const titles = {
+      home: "Неделя",
+      list: KIND_PLURAL[route.kind] || "Записи",
+      detail: "Запись",
+      edit: "Редактирование",
+      more: "Ещё",
+      dashboard: "Дашборд",
+      department: route.dept || "Подразделение",
+      users: "Пользователи",
+      archive: "Архив",
+      export: "Экспорт",
+      subscribe: "Календарь",
+      search: "Поиск",
+    };
+    const title = el("div", "wb-title");
+    title.append(el("b", null, titles[route.name] || "Пульс недели"), el("span", null, "Неделя " + weekLabel(state.reporting.week)));
+    widebar.append(title);
+
+    const search = el("label", "wb-search");
+    search.append(el("span", null, "⌕"));
+    const input = document.createElement("input");
+    input.type = "search";
+    input.placeholder = "Поиск по записям";
+    input.value = route.name === "search" ? route.q || "" : "";
+    input.setAttribute("aria-label", "Поиск по записям");
+    input.onkeydown = (event) => {
+      if (event.key !== "Enter") return;
+      const query = input.value.trim();
+      if (query.length < 2) {
+        toast("Введите минимум 2 символа", "error");
+        return;
+      }
+      go("search", { q: query, tab: route.tab || "home", back: { name: "home", tab: "home" } });
+    };
+    search.append(input);
+    widebar.append(search);
+
+    widebar.append(button("＋ Новая запись", "wb-add", newRecord));
+    const avatar = el("div", "wb-ava");
+    avatar.textContent = String(state.user.name || "?").trim().slice(0, 1).toUpperCase();
+    avatar.setAttribute("title", state.user.name);
+    avatar.onclick = () => goTab("more");
+    widebar.append(avatar);
+  }
+
+  function newRecord() {
+    if (state.user.role === "admin") {
+      toast("Создание записей доступно руководителям", "error");
+      return;
+    }
+    openSheet((sheet) => {
+      sheet.append(el("h2", null, "Новая запись"));
+      const actions = el("div", "form-actions");
+      const add = (label, kind) => {
+        actions.append(button(label, "btn block", () => {
+          closeOverlay();
+          openEditor(kind, null, { name: "home", tab: "home" });
+        }));
+      };
+      if (state.user.role === "manager") {
+        add("Новый пилот", "pilot");
+        add("Новая задача", "task");
+      } else if (state.user.role === "ceo") {
+        add("Новое поручение", "order");
+      }
+      actions.append(button("Отмена", "btn ghost block", closeOverlay));
+      sheet.append(actions);
+    });
+  }
+
+  function renderSearch(root) {
+    const query = (route.q || "").trim();
+    head(root, "Поиск", { back: () => go("home", { tab: "home" }), sub: query ? "«" + query + "»" : "" });
+    if (query.length < 2) {
+      root.append(emptyBlock("Введите запрос", "Минимум два символа."));
+      return;
+    }
+    const needle = query.toLowerCase();
+    const items = state.items.filter((item) => {
+      const values = [item.title, item.owner, item.department, item.stage, item.pilot ? item.pilot.title : ""];
+      return values.filter(Boolean).some((value) => String(value).toLowerCase().includes(needle));
+    });
+    if (!items.length) {
+      root.append(emptyBlock("Ничего не найдено", "Попробуйте другой запрос."));
+      return;
+    }
+    root.append(itemList(items, { name: "search", q: query, tab: route.tab || "home" }));
+  }
+
   function render() {
     if (!state) return;
     document.body.classList.toggle("wide", wideMode);
     sidebar.hidden = !wideMode;
-    if (wideMode) renderSidebar();
+    widebar.hidden = !wideMode;
+    if (wideMode) {
+      renderSidebar();
+      renderWidebar();
+    }
     who.hidden = !state.user;
     wideBtn.hidden = !state.user?.role;
     if (state.user) {
@@ -488,7 +621,7 @@
     const root = el("div", "screen");
     view.replaceChildren(root);
 
-    const deep = ["detail", "edit", "users", "archive", "export", "dashboard", "department", "subscribe"].includes(route.name)
+    const deep = ["detail", "edit", "users", "archive", "export", "dashboard", "department", "subscribe", "search"].includes(route.name)
       || (route.name === "list" && Boolean(route.back));
     if (webApp?.BackButton) {
       if (deep) webApp.BackButton.show(); else webApp.BackButton.hide();
@@ -505,6 +638,7 @@
     else if (route.name === "dashboard") renderDashboard(root);
     else if (route.name === "department") renderDepartment(root, route.dept);
     else if (route.name === "subscribe") renderSubscribe(root);
+    else if (route.name === "search") renderSearch(root);
     else renderHome(root);
 
     window.scrollTo(0, 0);
@@ -533,6 +667,28 @@
     const leader = state.user.role !== "manager";
     root.classList.add("home-screen", leader ? "home-leader" : "home-manager");
     head(root, leader ? "Пульс" : "Моя неделя", { sub: "Неделя " + weekLabel(state.reporting.week) });
+    if (wideMode) {
+      root.append(weekStrip());
+      if (leader) {
+        const pilots = state.items.filter((item) => item.kind === "pilot");
+        const active = pilots.filter((item) => item.status !== "Завершён");
+        const submitted = state.reporting.participants.filter((person) => person.submitted_at).length;
+        root.append(kpiGrid([
+          [active.length, "активных пилотов"],
+          [active.filter((item) => item.status === "Заблокирован" || item.status === "Под риском").length, "в риске"],
+          [state.items.filter((item) => item.kind === "task" && isOverdue(item)).length, "просрочено"],
+          [submitted + "/" + state.reporting.participants.length, "сдали отчёт"],
+        ]));
+      } else {
+        const mine = state.items.filter((item) => item.kind !== "order" && item.status !== "Завершён");
+        root.append(kpiGrid([
+          [state.reporting.participants[0]?.submitted_at ? "сдан" : "нет", "отчёт"],
+          [mine.filter(isOverdue).length, "просрочено"],
+          [mine.filter((item) => dueBucket(item) === "week").length, "на неделе"],
+          [mine.filter((item) => item.status === "Заблокирован").length, "заблокировано"],
+        ]));
+      }
+    }
     if (leader) leaderHome(root); else managerHome(root);
   }
 
@@ -541,6 +697,12 @@
     const me = report.participants[0];
     const submitted = Boolean(me && me.submitted_at);
     const card = el("section", "card report-card");
+    if (wideMode) {
+      const draft = (me && me.draft) || { done: [], next: [] };
+      const filled = [...(draft.done || []), ...(draft.next || [])]
+        .filter((value) => value && String(value).trim()).length;
+      card.append(reportRing(submitted ? 6 : filled, 6));
+    }
     const line = el("div", "report-state " + (submitted ? "ok" : "warn"));
     line.append(el("span", null, submitted ? "✓" : "•"));
     line.append(el("span", null, submitted ? "Отчёт сдан" : "Отчёт не сдан"));
@@ -684,11 +846,15 @@
     top.append(el("h2", null, "Отчётность недели"), el("span", "muted", submitted + " из " + total));
     card.append(top);
 
-    const bar = el("div", "bar" + (total && submitted === total ? " ok" : ""));
-    const fill = el("i");
-    fill.style.width = (total ? Math.round((submitted / total) * 100) : 0) + "%";
-    bar.append(fill);
-    card.append(bar);
+    if (wideMode) {
+      card.append(reportRing(submitted, total));
+    } else {
+      const bar = el("div", "bar" + (total && submitted === total ? " ok" : ""));
+      const fill = el("i");
+      fill.style.width = (total ? Math.round((submitted / total) * 100) : 0) + "%";
+      bar.append(fill);
+      card.append(bar);
+    }
 
     card.append(el("p", "hint", report.due ? "Срок: " + fmtLong(report.due) : "Срок на неделю пока не назначен"));
     if (pending.length) {
@@ -754,6 +920,7 @@
   function itemCard(item, from) {
     const card = el("button", "item");
     card.type = "button";
+    card.dataset.status = String(statusIndex(item.status));
     const top = el("div", "item-top");
     top.append(el("div", "item-title", item.title));
     top.append(statusChip(item.status));
@@ -885,11 +1052,10 @@
     if (isOverdue(item)) chips.append(el("span", "chip s2", "Просрочен"));
     root.append(chips);
 
-    const meta = el("p", "meta-line");
-    meta.append(el("span", null, KIND[item.kind]));
-    if (item.department) meta.append(el("span", null, item.department));
-    if (item.owner) meta.append(el("span", null, "Ответственный: " + item.owner));
-    root.append(meta);
+    const metaParts = [KIND[item.kind]];
+    if (item.department) metaParts.push(item.department);
+    if (item.owner) metaParts.push("Ответственный: " + item.owner);
+    root.append(el("p", "meta-line", metaParts.join("\u00a0· ")));
 
     if (item.pilot) {
       const row = el("div", "pilot-link");
@@ -1017,6 +1183,7 @@
     }
     if (!item.deletion) {
       const input = document.createElement("textarea");
+      input.id = "commentInput";
       input.className = "comment-input";
       input.rows = 2;
       input.maxLength = 500;
@@ -1495,6 +1662,13 @@
       meta.append(el("span", null, "Пилоты: " + entry.pilots));
       meta.append(el("span", null, "Задачи: " + entry.tasks));
       card.append(meta);
+      if (wideMode) {
+        const progress = el("div", "bar");
+        const fill = el("i");
+        fill.style.width = (entry.managers ? Math.round((entry.submitted / entry.managers) * 100) : 0) + "%";
+        progress.append(fill);
+        card.append(progress);
+      }
       root.append(card);
     }
   }
@@ -1685,6 +1859,7 @@
     const label = el("label", "field");
     label.append(el("span", null, "Тема"));
     const select = document.createElement("select");
+    select.id = "themeSelect";
     for (const [value, text] of [["auto", "Системная"], ["light", "Светлая"], ["dark", "Тёмная"]]) {
       const option = document.createElement("option");
       option.value = value;
