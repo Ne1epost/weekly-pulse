@@ -3,9 +3,9 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "worker:dev": "wrangler dev",
+    "worker:dev": "wrangler dev --config ./wrangler.toml",
     "worker:test": "node --test worker/test/*.test.mjs",
-    "worker:deploy": "wrangler deploy"
+    "worker:deploy": "wrangler deploy --config ./wrangler.toml"
   },
   "devDependencies": {
     "wrangler": "^4.0.0"
