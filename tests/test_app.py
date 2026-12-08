@@ -323,6 +323,45 @@ class PulseTest(unittest.TestCase):
         self.assertEqual(item["comments"][0]["text"], "Беру в работу")
         self.assertEqual(item["comments"][0]["author"], "Мария")
 
+    def test_comment_can_be_edited_by_author(self):
+        task_id = self.task()
+        self.pulse.add_comment("1002", {"itemId": task_id, "text": "Черновик"})
+        comment_id = self.pulse.state("1002")["items"][0]["comments"][0]["id"]
+        self.pulse.edit_comment("1002", {"id": comment_id, "text": "Финальный текст"})
+        comment = self.pulse.state("1002")["items"][0]["comments"][0]
+        self.assertEqual(comment["text"], "Финальный текст")
+        self.assertEqual(comment["author_id"], "1002")
+
+    def test_comment_cannot_be_edited_by_other(self):
+        task_id = self.task()
+        self.pulse.add_comment("1002", {"itemId": task_id, "text": "Чужой"})
+        comment_id = self.pulse.state("1002")["items"][0]["comments"][0]["id"]
+        with self.assertRaises(app.ApiError) as ctx:
+            self.pulse.edit_comment("1004", {"id": comment_id, "text": "Правка"})
+        self.assertEqual(ctx.exception.status, 403)
+
+    def test_admin_can_delete_any_comment(self):
+        task_id = self.task()
+        self.pulse.add_comment("1002", {"itemId": task_id, "text": "На удаление"})
+        comment_id = self.pulse.state("1002")["items"][0]["comments"][0]["id"]
+        self.pulse.delete_comment("1001", {"id": comment_id})
+        self.assertEqual(self.pulse.state("1002")["items"][0]["comments"], [])
+
+    def test_manager_cannot_delete_foreign_comment(self):
+        task_id = self.task("1003")
+        self.pulse.add_comment("1003", {"itemId": task_id, "text": "Чужой"})
+        comment_id = self.pulse.state("1003")["items"][0]["comments"][0]["id"]
+        with self.assertRaises(app.ApiError) as ctx:
+            self.pulse.delete_comment("1002", {"id": comment_id})
+        self.assertEqual(ctx.exception.status, 403)
+
+    def test_comment_edit_length_limited(self):
+        task_id = self.task()
+        self.pulse.add_comment("1002", {"itemId": task_id, "text": "Текст"})
+        comment_id = self.pulse.state("1002")["items"][0]["comments"][0]["id"]
+        with self.assertRaises(app.ApiError):
+            self.pulse.edit_comment("1002", {"id": comment_id, "text": "x" * 501})
+
     def test_manager_cannot_comment_foreign_item(self):
         task_id = self.task("1003")
         with self.assertRaises(app.ApiError) as ctx:

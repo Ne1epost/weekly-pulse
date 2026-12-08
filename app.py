@@ -328,7 +328,8 @@ class Pulse:
                     (row["id"],),
                 )
                 comments = db.execute("""
-                    SELECT comments.id, comments.at, comments.text, users.name AS author
+                    SELECT comments.id, comments.at, comments.text, comments.author_id,
+                           users.name AS author
                     FROM comments JOIN users ON users.id = comments.author_id
                     WHERE comments.item_id=? ORDER BY comments.id
                 """, (row["id"],)).fetchall()
@@ -617,6 +618,42 @@ class Pulse:
                                (week, user_id, slot, position, text))
         return {"ok": True}
 
+    def edit_comment(self, user_id, body):
+        comment_id = body.get("id")
+        text = body.get("text")
+        if (type(comment_id) is not int or not isinstance(text, str)
+                or not 1 <= len(text.strip()) <= 500):
+            raise ApiError(400, "Напишите комментарий до 500 символов.")
+        with self.db() as db:
+            comment = db.execute("SELECT author_id FROM comments WHERE id=?",
+                                 (comment_id,)).fetchone()
+            if not comment:
+                raise ApiError(404, "Комментарий не найден.")
+            user = db.execute("SELECT role FROM users WHERE id=?", (user_id,)).fetchone()
+            if not user or user["role"] not in ROLES:
+                raise ApiError(403, "Требуется подтверждённый профиль.")
+            if comment["author_id"] != user_id:
+                raise ApiError(403, "Редактировать можно только свои комментарии.")
+            db.execute("UPDATE comments SET text=? WHERE id=?", (text.strip(), comment_id))
+        return {"ok": True}
+
+    def delete_comment(self, user_id, body):
+        comment_id = body.get("id")
+        if type(comment_id) is not int:
+            raise ApiError(400, "Не понял, какой комментарий удалить.")
+        with self.db() as db:
+            comment = db.execute("SELECT author_id FROM comments WHERE id=?",
+                                 (comment_id,)).fetchone()
+            if not comment:
+                raise ApiError(404, "Комментарий не найден.")
+            user = db.execute("SELECT role FROM users WHERE id=?", (user_id,)).fetchone()
+            if not user or user["role"] not in ROLES:
+                raise ApiError(403, "Требуется подтверждённый профиль.")
+            if comment["author_id"] != user_id and user["role"] != "admin":
+                raise ApiError(403, "Удалять чужие комментарии может только администратор.")
+            db.execute("DELETE FROM comments WHERE id=?", (comment_id,))
+        return {"ok": True}
+
     def add_comment(self, user_id, body):
         item_id = body.get("itemId")
         text = body.get("text")
@@ -902,7 +939,10 @@ class Handler(BaseHTTPRequestHandler):
                 return self.respond(200, payload, "text/calendar; charset=utf-8",
                                     attachment="weekly-pulse.ics")
             actions = {"/api/items": Pulse.save, "/api/items/delete": Pulse.delete_task,
-                       "/api/comments": Pulse.add_comment, "/api/reporting/draft": Pulse.save_draft,
+                       "/api/comments": Pulse.add_comment,
+                       "/api/comments/edit": Pulse.edit_comment,
+                       "/api/comments/delete": Pulse.delete_comment,
+                       "/api/reporting/draft": Pulse.save_draft,
                        "/api/register": Pulse.register,
                        "/api/roles": Pulse.assign_role,
                        "/api/reporting": Pulse.notify_reporting, "/api/reporting/submit": Pulse.submit_report, "/api/export": Pulse.export}
