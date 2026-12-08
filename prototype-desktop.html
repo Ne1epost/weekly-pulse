@@ -334,8 +334,10 @@
 <body>
 
 <header class="top">
-  <div class="brand"><b>Пульс недели</b><span>desktop-прототип · liquid glass · демо-данные</span></div>
+  <div class="brand"><b>Пульс недели</b><span>desktop-прототип · liquid glass · fullscreen · демо-данные</span></div>
   <a href="prototype.html">← Телефонный прототип</a>
+  <a href="prototype.html?s=bot">Меню бота</a>
+  <button data-act="fullscreen">⛶ На весь экран</button>
   <button data-act="reset">Сбросить демо</button>
 </header>
 
@@ -356,6 +358,8 @@
     <div class="note"><b>Шапка</b>Контекст недели, поиск, «＋ Новая запись» и профиль — всё основное в одной строке.</div>
     <div class="note"><b>Pinned</b>Три карточки «Требует внимания» с тонированным стеклом: риск, блокер, отчётность.</div>
     <div class="note"><b>Liquid glass</b>Полупрозрачные панели с blur, блик по верхней кромке и мягкие цветные пятна позади окна.</div>
+    <div class="note"><b>Полный экран</b>Кнопка ⛶ разворачивает WebApp, блокирует landscape и включает wide-режим с сайдбаром; на телефоне — подсказка повернуть.</div>
+    <div class="note"><b>Бот-меню</b>В Telegram /start присылает кнопки разделов, а у поля ввода живёт постоянная кнопка «Пульс недели». <a href="prototype.html?s=bot">Открыть сценарий →</a></div>
   </section>
 </main>
 
@@ -703,6 +707,16 @@
 
   document.addEventListener("keydown", (event) => {
     if (event.key === "Escape" && !modal.hidden) closeModal();
+  });
+
+  document.querySelector("[data-act='fullscreen']").addEventListener("click", async () => {
+    try {
+      if (document.fullscreenElement) await document.exitFullscreen();
+      else await document.documentElement.requestFullscreen();
+      toast(document.fullscreenElement ? "Полный экран включён" : "Обычный режим");
+    } catch {
+      toast("Полный экран недоступен в этом браузере");
+    }
   });
 
   document.querySelector("[data-act='reset']").addEventListener("click", () => {

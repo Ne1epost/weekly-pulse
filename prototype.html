@@ -367,6 +367,46 @@
     .mini { border-radius: 26px; }
     .mini-top { padding-top: 14px; }
   }
+
+  .mini-actions { display: flex; align-items: center; gap: 6px; min-width: 0; }
+  .mini-fs {
+    flex: none; width: 32px; height: 32px; border-radius: 9px;
+    border: 1px solid var(--line); background: var(--surface); color: var(--muted); font-size: 16px;
+  }
+  .mini-who { margin-left: auto; }
+  .phone.fullscreen {
+    position: fixed; inset: 10px; width: auto; height: auto; max-width: none;
+    top: 10px; border-radius: 26px; z-index: 100; padding: 8px;
+  }
+  .phone.fullscreen::before { display: none; }
+  .phone.fullscreen .mini { border-radius: 20px; }
+  .phone.fullscreen .mini-view { width: min(720px, 100%); margin: 0 auto; }
+  .phone.fullscreen .mini-top { padding-left: max(16px, calc((100% - 720px) / 2)); padding-right: max(16px, calc((100% - 720px) / 2)); }
+  .phone.fullscreen .mini-tabbar { padding-left: max(8px, calc((100% - 720px) / 2)); padding-right: max(8px, calc((100% - 720px) / 2)); }
+
+  .bot-head { display: flex; align-items: center; gap: 9px; margin-bottom: 10px; }
+  .bot-ava { width: 34px; height: 34px; border-radius: 50%; display: grid; place-items: center; background: var(--blue); color: #fff; font-weight: 750; }
+  .bot-head b { display: block; font-size: 13px; }
+  .bot-head small { color: var(--muted); font-size: 11px; }
+  .bot-bubble { background: var(--surface); border: 1px solid var(--line); border-radius: 14px 14px 14px 4px; padding: 12px; font-size: 13px; }
+  .bot-bubble p { margin: 6px 0 0; color: var(--muted); line-height: 1.45; }
+  .bot-keyboard { display: grid; gap: 6px; margin-top: 11px; }
+  .bot-link {
+    min-height: 38px; padding: 0 10px; text-align: left; border-radius: 9px;
+    border: 1px solid var(--line); background: var(--surface-2); color: var(--blue);
+    font-size: 12.5px; font-weight: 650;
+  }
+  .bot-tip { margin-top: 12px; color: var(--muted); font-size: 11.5px; line-height: 1.45; }
+  .bot-input { display: flex; align-items: center; gap: 8px; margin-top: 14px; padding: 9px 11px; border: 1px solid var(--line); border-radius: 99px; color: var(--muted); font-size: 12px; }
+  .bot-input b { margin-left: auto; color: var(--blue); }
+
+  .capabilities { max-width: 1040px; margin: 10px auto 48px; padding: 0 24px; }
+  .capabilities h2 { font-size: 20px; letter-spacing: -.01em; margin-bottom: 12px; }
+  .cap-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; }
+  .cap { padding: 14px; border-radius: 14px; border: 1px solid var(--page-line); background: var(--page-soft); }
+  .cap b { display: block; font-size: 13px; margin-bottom: 4px; }
+  .cap p { margin: 0; color: var(--page-muted); font-size: 12px; line-height: 1.5; }
+  @media (max-width: 860px) { .cap-grid { grid-template-columns: 1fr; } }
 </style>
 </head>
 <body>
@@ -400,7 +440,10 @@
       <div class="mini" id="mini" data-theme="light">
         <div class="mini-top">
           <div class="mini-brand">Пульс недели</div>
-          <div class="mini-who" id="miniWho"></div>
+          <div class="mini-actions">
+            <div class="mini-who" id="miniWho"></div>
+            <button class="mini-fs" id="miniFs" data-act="fullscreen" aria-label="Открыть на весь экран" title="На весь экран">⛶</button>
+          </div>
         </div>
         <div class="mini-view" id="miniView"></div>
         <nav class="mini-tabbar" id="miniTabs" aria-label="Разделы"></nav>
@@ -414,6 +457,21 @@
 </main>
 
 <p class="demo-note">Прототип показывает сценарии и состояния реального Mini App. Данные и отправка сообщений демонстрационные: сеть, Telegram и сервер не используются.</p>
+
+<section class="capabilities" aria-label="Возможности">
+  <h2>Что умеет приложение</h2>
+  <div class="cap-grid">
+    <article class="cap"><b>Telegram WebApp</b><p>Один кликабельный интерфейс внутри Telegram: без установки и App Store.</p></article>
+    <article class="cap"><b>Полный экран</b><p>Кнопка ⛶ разворачивает на весь экран, блокирует landscape и включает широкий режим с сайдбаром.</p></article>
+    <article class="cap"><b>Меню бота</b><p>/start и /app присылают кнопки разделов; у поля ввода есть постоянная кнопка «Пульс недели».</p></article>
+    <article class="cap"><b>3+3 и черновики</b><p>Три результата и три задачи на неделю, автосохранение, срок сдачи и напоминания.</p></article>
+    <article class="cap"><b>Роли</b><p>Руководитель, CEO и администратор видят свои разделы: отчёты, дашборд, пользователи.</p></article>
+    <article class="cap"><b>Пилоты и задачи</b><p>Цели, критерии, этапы, показатель, задачи, комментарии и архив.</p></article>
+    <article class="cap"><b>Календарь</b><p>Подписка .ics и добавление сроков в календарь.</p></article>
+    <article class="cap"><b>Cloudflare</b><p>Версия на Workers + D1 с webhook, отдельная от текущего Python-стенда.</p></article>
+    <article class="cap"><b>Deep links</b><p>Кнопки бота открывают конкретный экран: отчёт, пилоты, задачи, дашборд.</p></article>
+  </div>
+</section>
 
 <script>
 (() => {
@@ -484,6 +542,7 @@
     { screen: "department", label: "Отдел", role: "ceo", department: "Розница" },
     { screen: "subscribe", label: "Подписка на календарь", role: "manager" },
     { screen: "more", label: "Ещё" },
+    { screen: "bot", label: "Меню бота", role: "manager" },
   ];
 
   const DESC = {
@@ -508,6 +567,18 @@
         "«Требует внимания» — пилоты под риском и просроченные записи.",
       ],
       try: "<b>Попробуйте:</b> раскройте «Отчёты 3+3» и откройте пилот из блока «Требует внимания».",
+    },
+    bot: {
+      tag: "Telegram",
+      title: "Меню бота — вход в WebApp",
+      goal: "Пользователь не ищет ссылку: бот присылает кнопки разделов, а постоянная кнопка «Пульс недели» всегда у поля ввода.",
+      points: [
+        "/start и /app присылают inline-кнопки: открыть, отчёт/дашборд, пилоты, задачи, календарь.",
+        "Постоянная кнопка WebApp ставится через setChatMenuButton.",
+        "Deep links ?s=report|pilots|tasks|dashboard|subscribe открывают нужный экран.",
+        "Меню ролевое: руководителю — отчёт, CEO — дашборд.",
+      ],
+      try: "<b>Попробуйте:</b> нажмите кнопку «Пилоты» в сообщении бота — приложение откроется сразу на разделе.",
     },
     pilots: {
       tag: "Реестр",
@@ -637,6 +708,12 @@
     items: JSON.parse(JSON.stringify(DEMO.items)),
     draft: JSON.parse(JSON.stringify(DEMO.draft)),
   };
+
+  const boot = new URLSearchParams(location.search).get("s");
+  if (boot && ["bot", "home", "pilots", "tasks", "subscribe", "dashboard"].includes(boot)) {
+    state.screen = boot;
+    if (boot === "dashboard") state.role = "ceo";
+  }
 
   const miniView = document.getElementById("miniView");
   const miniTabs = document.getElementById("miniTabs");
@@ -929,6 +1006,27 @@
       </section>`}`;
   }
 
+  function botScreen() {
+    return `
+      <div class="bot-head">
+        <div class="bot-ava">П</div>
+        <div><b>Пульс недели</b><small>бот · онлайн</small></div>
+      </div>
+      <div class="bot-bubble">
+        <b>👋 Привет, Мария!</b>
+        <p>Это «Пульс недели» — 3 результата и 3 задачи на неделю. Выберите раздел:</p>
+        <div class="bot-keyboard">
+          <button class="bot-link" data-act="bot-open" data-screen="home">📊 Открыть Пульс недели</button>
+          <button class="bot-link" data-act="bot-open" data-screen="report">✍️ Сдать отчёт</button>
+          <button class="bot-link" data-act="bot-open" data-screen="pilots">🎯 Пилоты</button>
+          <button class="bot-link" data-act="bot-open" data-screen="tasks">📌 Задачи</button>
+          <button class="bot-link" data-act="bot-open" data-screen="subscribe">📅 Календарь</button>
+        </div>
+      </div>
+      <p class="bot-tip">Кнопка «Пульс недели» у поля ввода — постоянное меню WebApp. В реальном боте здесь ещё команды /app и /start.</p>
+      <div class="bot-input"><span>Сообщение</span><b>Меню</b></div>`;
+  }
+
   function screenHTML() {
     if (state.screen === "home") return state.role === "ceo" ? homeCeo() : homeManager();
     if (state.screen === "pilots") return pilotsScreen();
@@ -938,6 +1036,7 @@
     if (state.screen === "dashboard") return dashboardScreen();
     if (state.screen === "department") return departmentScreen();
     if (state.screen === "subscribe") return subscribeScreen();
+    if (state.screen === "bot") return botScreen();
     return moreScreen();
   }
 
@@ -1061,6 +1160,16 @@
       state.screen = "orders";
       state.selected = null;
       render();
+    } else if (action === "bot-open") {
+      state.history = [];
+      state.selected = null;
+      if (target.dataset.screen === "report") {
+        state.screen = "home";
+        toast("Открываем форму отчёта");
+      } else {
+        state.screen = target.dataset.screen;
+      }
+      render();
     } else if (action === "dashboard") {
       state.history.push({ screen: state.screen, selected: state.selected });
       state.screen = "dashboard";
@@ -1173,6 +1282,13 @@
 
   document.getElementById("fab").addEventListener("click", () => {
     toast("Новая запись — форма в приложении");
+  });
+
+  document.getElementById("miniFs").addEventListener("click", () => {
+    const phone = document.querySelector(".phone");
+    phone.classList.toggle("fullscreen");
+    document.getElementById("miniFs").textContent = phone.classList.contains("fullscreen") ? "⤢" : "⛶";
+    toast(phone.classList.contains("fullscreen") ? "Полный экран · поверните телефон" : "Обычный режим");
   });
 
   document.querySelector(".role-switch").addEventListener("click", (event) => {

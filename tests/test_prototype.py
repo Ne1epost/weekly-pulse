@@ -10,12 +10,14 @@ class PrototypeTest(unittest.TestCase):
 
     def test_prototype_covers_key_screens(self):
         for marker in ("Моя неделя", "Пилоты", "Дашборд", "Отдел", "Комментарии",
-                       "Черновик", "Календарь", "Подписка на календарь", "Pulse Dark"):
+                       "Черновик", "Календарь", "Подписка на календарь", "Pulse Dark",
+                       "Меню бота", "На весь экран", "Cloudflare"):
             self.assertIn(marker, self.html)
 
     def test_desktop_prototype_layout(self):
         html = (ROOT / "prototype-desktop.html").read_text(encoding="utf-8")
-        for marker in ("Дашборд", "Требует внимания", "Пилоты", "Сайдбар", "Liquid glass"):
+        for marker in ("Дашборд", "Требует внимания", "Пилоты", "Сайдбар", "Liquid glass",
+                       "На весь экран", "Бот-меню"):
             self.assertIn(marker, html)
         self.assertNotIn("<script src=", html)
 
