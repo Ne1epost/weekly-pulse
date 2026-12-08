@@ -1,0 +1,19 @@
+name = "weekly-pulse"
+main = "worker/src/index.js"
+compatibility_date = "2026-12-08"
+
+[assets]
+directory = "./web"
+binding = "ASSETS"
+
+[observability]
+enabled = true
+
+[[d1_databases]]
+binding = "DB"
+database_name = "weekly-pulse-db"
+database_id = "00000000-0000-0000-0000-000000000000"
+
+[vars]
+BOT_USERNAME = "weekly_pulse_bot"
+ADMIN_IDS = "212724368"

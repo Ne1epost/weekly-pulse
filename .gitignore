@@ -2,3 +2,7 @@
 config.local.json
 *.sqlite3*
 __pycache__/
+
+.dev.vars
+.wrangler/
+node_modules/
