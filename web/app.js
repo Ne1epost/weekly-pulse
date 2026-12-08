@@ -127,7 +127,7 @@
     return rank(a) - rank(b) || a.due.localeCompare(b.due);
   };
 
-  function noteFields(parent, prefix) {
+  function noteFields(parent, prefix, values = []) {
     const inputs = [];
     for (let i = 0; i < 3; i += 1) {
       const input = document.createElement("textarea");
@@ -135,6 +135,7 @@
       input.rows = 1;
       input.maxLength = 300;
       input.placeholder = prefix + " " + (i + 1);
+      input.value = values[i] || "";
       input.setAttribute("aria-label", prefix + " " + (i + 1));
       parent.append(input);
       inputs.push(input);
@@ -416,12 +417,38 @@
       card.append(el("p", "sub", "Срок на эту неделю ещё не назначен"));
     }
     if (!submitted) {
+      const draft = (me && me.draft) || null;
       card.append(el("h3", null, "Результаты за прошлую неделю"));
-      const doneInputs = noteFields(card, "Результат");
+      const doneInputs = noteFields(card, "Результат", draft ? draft.done : []);
       card.append(el("h3", null, "Задачи на следующую неделю"));
-      const nextInputs = noteFields(card, "Задача");
+      const nextInputs = noteFields(card, "Задача", draft ? draft.next : []);
+      const draftStatus = el("p", "hint draft-status", draft ? "Черновик восстановлен" : "");
+      card.append(draftStatus);
+      let draftTimer;
+      const scheduleDraft = () => {
+        draftStatus.textContent = "Сохраняем черновик…";
+        clearTimeout(draftTimer);
+        draftTimer = setTimeout(async () => {
+          try {
+            await api("/api/reporting/draft", {
+              week: state.reporting.week,
+              notes: {
+                done: doneInputs.map((input) => input.value.trim()),
+                next: nextInputs.map((input) => input.value.trim()),
+              },
+            });
+            draftStatus.textContent = "Черновик сохранён";
+          } catch (error) {
+            draftStatus.textContent = error.message;
+          }
+        }, 700);
+      };
+      for (const input of [...doneInputs, ...nextInputs]) {
+        input.addEventListener("input", scheduleDraft);
+      }
       const submit = button("Сдать отчёт", "btn block");
       submit.onclick = () => {
+        clearTimeout(draftTimer);
         const done = doneInputs.map((input) => input.value.trim());
         const next = nextInputs.map((input) => input.value.trim());
         if (done.some((value) => !value) || next.some((value) => !value)) {
@@ -804,6 +831,46 @@
     }
     history.append(timeline);
     root.append(history);
+
+    const commentsCard = el("section", "card comments");
+    commentsCard.append(el("h2", null, "Комментарии · " + ((item.comments && item.comments.length) || 0)));
+    for (const comment of item.comments || []) {
+      const block = el("div", "comment");
+      block.append(el("div", "comment-head", comment.author + " · " + fmtStamp(comment.at)));
+      block.append(el("p", "comment-text", comment.text));
+      commentsCard.append(block);
+    }
+    if (!item.deletion) {
+      const input = document.createElement("textarea");
+      input.className = "comment-input";
+      input.rows = 2;
+      input.maxLength = 500;
+      input.placeholder = "Комментарий к записи";
+      commentsCard.append(input);
+      const send = button("Отправить", "btn ghost");
+      send.onclick = async () => {
+        const text = input.value.trim();
+        if (!text) {
+          toast("Напишите комментарий", "error");
+          return;
+        }
+        send.disabled = true;
+        try {
+          await api("/api/comments", { itemId: item.id, text });
+          const scroll = window.scrollY;
+          state = await api("/api/state");
+          render();
+          window.scrollTo(0, scroll);
+          toast("Комментарий добавлен");
+        } catch (error) {
+          toast(error.message, "error");
+        } finally {
+          send.disabled = false;
+        }
+      };
+      commentsCard.append(send);
+    }
+    root.append(commentsCard);
 
     if (item.deletion) {
       const banner = el("div", "banner danger");
