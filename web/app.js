@@ -127,6 +127,35 @@
     return rank(a) - rank(b) || a.due.localeCompare(b.due);
   };
 
+  function noteFields(parent, prefix) {
+    const inputs = [];
+    for (let i = 0; i < 3; i += 1) {
+      const input = document.createElement("textarea");
+      input.className = "note-input";
+      input.rows = 1;
+      input.maxLength = 300;
+      input.placeholder = prefix + " " + (i + 1);
+      input.setAttribute("aria-label", prefix + " " + (i + 1));
+      parent.append(input);
+      inputs.push(input);
+    }
+    return inputs;
+  }
+
+  function readNotes(parent, notes) {
+    const wrap = el("div", "notes-read");
+    for (const [title, values] of [
+      ["Результаты за прошлую неделю", notes.done],
+      ["Задачи на следующую неделю", notes.next],
+    ]) {
+      wrap.append(el("h3", null, title));
+      const list = el("ol");
+      for (const value of values) list.append(el("li", null, value));
+      wrap.append(list);
+    }
+    parent.append(wrap);
+  }
+
   function statusChip(status) {
     const index = STATUS.indexOf(status);
     return el("span", "chip s" + (index >= 0 ? index : 0), status);
@@ -387,8 +416,26 @@
       card.append(el("p", "sub", "Срок на эту неделю ещё не назначен"));
     }
     if (!submitted) {
-      card.append(button("Сдать отчёт", "btn block", submitReport));
+      card.append(el("h3", null, "Результаты за прошлую неделю"));
+      const doneInputs = noteFields(card, "Результат");
+      card.append(el("h3", null, "Задачи на следующую неделю"));
+      const nextInputs = noteFields(card, "Задача");
+      const submit = button("Сдать отчёт", "btn block");
+      submit.onclick = () => {
+        const done = doneInputs.map((input) => input.value.trim());
+        const next = nextInputs.map((input) => input.value.trim());
+        if (done.some((value) => !value) || next.some((value) => !value)) {
+          toast("Заполните все 6 пунктов отчёта", "error");
+          return;
+        }
+        submitReport({ done, next });
+      };
+      card.append(submit);
       card.append(el("p", "hint", "Если изменений нет, отчёт всё равно нужно сдать — это подтверждение, что неделя проверена."));
+    } else if (me.notes) {
+      readNotes(card, me.notes);
+    } else {
+      card.append(el("p", "hint", "Отчёт сдан без блока 3+3."));
     }
     root.append(card);
 
@@ -486,6 +533,28 @@
       card.append(el("p", "hint", "Не сдали: " + names + (pending.length > 4 ? " и ещё " + (pending.length - 4) : "")));
     } else if (total) {
       card.append(el("p", "hint", "Все руководители сдали отчёт."));
+    }
+
+    if (state.user.role !== "manager") {
+      const withNotes = report.participants.filter((person) => person.submitted_at && person.notes);
+      if (withNotes.length) {
+        const details = el("details", "notes");
+        details.append(el("summary", null, "Отчёты 3+3 · " + withNotes.length));
+        for (const person of withNotes) {
+          const block = el("div", "note-person");
+          block.append(el("b", null, person.name + (person.department ? " · " + person.department : "")));
+          block.append(el("h4", null, "Результаты"));
+          const doneList = el("ol");
+          for (const value of person.notes.done) doneList.append(el("li", null, value));
+          block.append(doneList);
+          block.append(el("h4", null, "Планы"));
+          const nextList = el("ol");
+          for (const value of person.notes.next) nextList.append(el("li", null, value));
+          block.append(nextList);
+          details.append(block);
+        }
+        card.append(details);
+      }
     }
 
     if (state.user.role === "admin") {
@@ -1231,9 +1300,9 @@
 
   /* ── actions ── */
 
-  async function submitReport() {
+  async function submitReport(notes) {
     try {
-      await api("/api/reporting/submit", { week: state.reporting.week });
+      await api("/api/reporting/submit", { week: state.reporting.week, notes });
       await reload();
       toast("Отчёт сдан");
     } catch (error) {
