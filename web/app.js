@@ -188,6 +188,29 @@ function pilotFilters(items) {
   }
 }
 
+function deletionForm(parent, item) {
+  const panel = add(parent, "details");
+  add(panel, "summary", "Удалить задачу");
+  const form = add(panel, "form");
+  add(form, "p", "Задача переместится в архив, а напоминания остановятся.");
+  field(form, "Причина удаления", "comment", "", {multiline: true, limit: 500});
+  const confirm = add(form, "button", "Удалить задачу");
+  form.onsubmit = async (event) => {
+    event.preventDefault();
+    confirm.disabled = true;
+    message.textContent = "";
+    try {
+      await api("/api/items/delete", {id: item.id, comment: form.elements.comment.value});
+      await refresh();
+      message.textContent = "Задача перемещена в архив.";
+    } catch (error) {
+      message.textContent = error.message;
+    } finally {
+      confirm.disabled = false;
+    }
+  };
+}
+
 function card(item) {
   const details = add(content, "details");
   const summary = add(details, "summary");
@@ -204,8 +227,14 @@ function card(item) {
   body.className = "entry";
   add(body, "p", [item.owner, item.department].filter(Boolean).join(" · "));
   describe(body, item, item.kind);
-  if (state.user.role === "manager") {
+  if (item.deletion) {
+    add(body, "p", "Удалено " + formatDate(item.deletion.at) + " · " + item.deletion.actor);
+    add(body, "p", item.deletion.comment).className = "note";
+  } else if (state.user.role === "manager") {
     add(body, "button", "Обновить").onclick = () => { activeItem = item; render(); };
+  }
+  if (!item.deletion && item.kind === "task" && ["admin", "manager"].includes(state.user.role)) {
+    deletionForm(body, item);
   }
   const history = add(body, "details");
   add(history, "summary", "История обновлений (" + item.history.length + ")");
@@ -368,8 +397,8 @@ function render() {
     add(content, "p", "Срок отчётности: " + formatDate(state.reporting_due));
   }
   const tabs = role === "admin"
-    ? {users: "Пользователи", reporting: "Отчётность", ...kinds, export: "Экспорт"}
-    : {...kinds, export: "Экспорт"};
+    ? {users: "Пользователи", reporting: "Отчётность", ...kinds, archive: "Архив", export: "Экспорт"}
+    : {...kinds, ...(role === "manager" ? {archive: "Архив"} : {}), export: "Экспорт"};
   if (!Object.hasOwn(tabs, section)) section = "pilot";
   for (const [kind, label] of Object.entries(tabs)) {
     const button = add(sections, "button", label);
@@ -379,6 +408,12 @@ function render() {
   if (section === "users") return usersPanel();
   if (section === "reporting") return reportingPanel();
   if (section === "export") return exportPanel();
+  if (section === "archive") {
+    add(content, "h2", "Удалённые задачи");
+    if (!state.archived.length) add(content, "p", "Удалённых задач пока нет.");
+    state.archived.forEach(card);
+    return;
+  }
   if (activeItem !== undefined) return editor(activeItem);
   if ((role === "ceo" && section === "order") || (role === "manager" && section !== "order")) {
     const labels = {task: "Новая задача", pilot: "Новый пилот", order: "Выдать поручение"};

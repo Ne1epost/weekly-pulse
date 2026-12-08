@@ -70,6 +70,11 @@ class Pulse:
                     id INTEGER PRIMARY KEY, item_id INTEGER NOT NULL REFERENCES items(id),
                     at TEXT NOT NULL, payload TEXT NOT NULL
                 );
+                CREATE TABLE IF NOT EXISTS task_deletions (
+                    item_id INTEGER PRIMARY KEY REFERENCES items(id),
+                    actor_id TEXT NOT NULL REFERENCES users(id),
+                    at TEXT NOT NULL, comment TEXT NOT NULL
+                );
                 CREATE TABLE IF NOT EXISTS chats (
                     owner TEXT PRIMARY KEY, chat INTEGER NOT NULL
                 );
@@ -140,26 +145,39 @@ class Pulse:
             user = users.get(user_id)
             if not user or not user["role"]:
                 return {"user": user, "items": [], "managers": []}
-            if user["role"] in ("ceo", "admin"):
-                rows = db.execute("SELECT * FROM items ORDER BY id DESC").fetchall()
-            else:
-                rows = db.execute("SELECT * FROM items WHERE owner=? ORDER BY id DESC",
-                                  (user_id,)).fetchall()
+            query = """
+                SELECT items.*, task_deletions.actor_id, task_deletions.at AS deleted_at,
+                       task_deletions.comment AS deletion_comment
+                FROM items LEFT JOIN task_deletions ON task_deletions.item_id=items.id
+            """
+            scope = {"ceo": "WHERE task_deletions.item_id IS NULL",
+                     "admin": "", "manager": "WHERE items.owner=?"}
+            parameters = (user_id,) if user["role"] == "manager" else ()
+            rows = db.execute(query + scope[user["role"]] + " ORDER BY items.id DESC",
+                              parameters).fetchall()
             reporting = db.execute("SELECT due FROM reporting WHERE id=1").fetchone()
             items = []
+            archived = []
             for row in rows:
                 history = db.execute(
                     "SELECT at, payload FROM history WHERE item_id=? ORDER BY id DESC",
                     (row["id"],),
                 )
-                items.append({
+                item = {
                     **json.loads(row["payload"]), "id": row["id"], "kind": row["kind"],
                     "owner": users.get(row["owner"], {}).get("name", row["owner"]),
                     "department": users.get(row["owner"], {}).get("department", ""),
                     "history": [{"at": entry["at"], **json.loads(entry["payload"])}
                                 for entry in history],
-                })
-        result = {"user": user, "items": items, "managers": [],
+                }
+                if row["deleted_at"]:
+                    actor = row["actor_id"]
+                    item["deletion"] = {"at": row["deleted_at"], "comment": row["deletion_comment"],
+                                        "actor": users.get(actor, {}).get("name", actor)}
+                    archived.append(item)
+                else:
+                    items.append(item)
+        result = {"user": user, "items": items, "archived": archived, "managers": [],
                   "reporting_due": reporting["due"] if reporting else None,
                   "today": self.today().date().isoformat()}
         if user["role"] == "ceo":
@@ -208,6 +226,26 @@ class Pulse:
                          revision.get("actual", ""), revision.get("target", ""), revision["note"]))
         return workbook(rows)
 
+    def delete_task(self, user_id, body):
+        item_id = body.get("id")
+        comment = body.get("comment")
+        if type(item_id) is not int or not isinstance(comment, str) or not 1 <= len(comment.strip()) <= 500:
+            raise ApiError(400, "Укажите задачу и комментарий от 1 до 500 символов.")
+        with self.db() as db:
+            db.execute("BEGIN IMMEDIATE")
+            user = db.execute("SELECT role FROM users WHERE id=?", (user_id,)).fetchone()
+            if not user or user["role"] not in ("admin", "manager"):
+                raise ApiError(403, "Недостаточно прав для удаления задачи.")
+            item = db.execute("SELECT owner, kind FROM items WHERE id=?", (item_id,)).fetchone()
+            if not item:
+                raise ApiError(404, "Задача не найдена.")
+            if user["role"] == "manager" and item["owner"] != user_id:
+                raise ApiError(403, "Можно удалять только задачи своего кабинета.")
+            if item["kind"] != "task":
+                raise ApiError(400, "Удаление доступно только для задач.")
+            db.execute("INSERT OR IGNORE INTO task_deletions VALUES(?,?,?,?)",
+                       (item_id, user_id, self.today().isoformat(timespec="seconds"), comment.strip()))
+
     def save(self, user_id, body):
         if not isinstance(body, dict):
             raise ApiError(400, "Ожидается объект JSON.")
@@ -236,6 +274,8 @@ class Pulse:
                     raise ApiError(403, "Запись доступна только её руководителю.")
                 if row["kind"] != kind:
                     raise ApiError(400, "Тип существующей записи изменить нельзя.")
+                if db.execute("SELECT 1 FROM task_deletions WHERE item_id=?", (item_id,)).fetchone():
+                    raise ApiError(409, "Задача удалена.")
                 owner = row["owner"]
             elif role == "ceo" and kind == "order":
                 owner = field("ownerId", 32)
@@ -422,6 +462,7 @@ class Pulse:
             rows = db.execute("""
                 SELECT items.*, chats.chat FROM items JOIN chats USING(owner)
                 JOIN users ON users.id = items.owner WHERE users.role = 'manager'
+                AND NOT EXISTS (SELECT 1 FROM task_deletions WHERE item_id=items.id)
             """).fetchall()
         for row in rows:
             entry = json.loads(row["payload"])
@@ -432,9 +473,12 @@ class Pulse:
             try:
                 with self.db() as db:
                     db.execute("BEGIN IMMEDIATE")
-                    current = db.execute("SELECT payload FROM items WHERE id=?",
+                    current = db.execute("""
+                        SELECT payload FROM items WHERE id=?
+                        AND NOT EXISTS (SELECT 1 FROM task_deletions WHERE item_id=items.id)
+                    """,
                                          (row["id"],)).fetchone()
-                    if current["payload"] != row["payload"]:
+                    if not current or current["payload"] != row["payload"]:
                         continue
                     inserted = db.execute("INSERT OR IGNORE INTO reminders VALUES(?,?,?)",
                                           (row["id"], entry["due"], milestone))
@@ -482,7 +526,7 @@ class Handler(BaseHTTPRequestHandler):
                 name, content_type = files[path]
                 return self.respond(200, (ROOT / "web" / name).read_bytes(),
                                     content_type + "; charset=utf-8")
-            actions = {"/api/items": Pulse.save, "/api/register": Pulse.register,
+            actions = {"/api/items": Pulse.save, "/api/items/delete": Pulse.delete_task, "/api/register": Pulse.register,
                        "/api/roles": Pulse.assign_role,
                        "/api/reporting": Pulse.notify_reporting, "/api/export": Pulse.export}
             if not ((self.command == "GET" and path == "/api/state") or
