@@ -204,7 +204,7 @@
 
   .comment { padding: 8px 0; border-top: 1px solid var(--line); }
   .comment:first-of-type { border-top: 0; }
-  .comment-head { font-size: 11px; color: var(--muted); margin-bottom: 2px; }
+  .comment-head { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; font-size: 11px; color: var(--muted); margin-bottom: 2px; }
   .comment-text { font-size: 13px; white-space: pre-wrap; }
   .comment-input { min-height: 52px; margin-top: 8px; }
 
@@ -329,7 +329,7 @@
         criteria: ["Партнёр подключён", "Слоты в приложении", "NPS ≥ 60"],
         metric: { name: "Заказы", actual: 120, target: 200 },
         tasks: ["t1"], comments: [
-          { author: "Сергей", at: "сегодня, 10:12", text: "Уточните, пожалуйста, срок с перевозчиком." },
+          { id: "c1", author: "Сергей", at: "сегодня, 10:12", text: "Уточните, пожалуйста, срок с перевозчиком." },
         ],
       },
       {
@@ -381,6 +381,8 @@
     { screen: "pilots", label: "Карточка пилота", open: "p1" },
     { screen: "tasks", label: "Задачи" },
     { screen: "dashboard", label: "Дашборд CEO", role: "ceo" },
+    { screen: "department", label: "Отдел", role: "ceo", department: "Розница" },
+    { screen: "subscribe", label: "Подписка на календарь", role: "manager" },
     { screen: "more", label: "Ещё" },
   ];
 
@@ -425,7 +427,7 @@
       points: [
         "Этап из четырёх шагов и один измеримый показатель с прогрессом.",
         "Цель, критерии успешности и задачи, привязанные к пилоту.",
-        "Комментарии с автором и временем; руководитель и CEO могут обсуждать запись здесь же.",
+        "Комментарии с автором и временем; свои можно изменить или удалить.",
         "Кнопка «Добавить в календарь» выгружает срок в .ics.",
       ],
       try: "<b>Попробуйте:</b> добавьте комментарий и нажмите «Добавить в календарь».",
@@ -470,9 +472,32 @@
       points: [
         "Верхние счётчики: активные пилоты, в риске, просрочено.",
         "Карточка отдела: блокировки, риск, просрочка, число задач и сдача отчётов.",
+        "Карточка открывается: внутри — пилоты и задачи отдела, назад на дашборд.",
         "Пустой отдел не выпадает из картины: видно, что там нет активности.",
       ],
       try: "<b>Попробуйте:</b> вернитесь в «Ещё» и откройте раздел через список.",
+    },
+    department: {
+      tag: "Drill-down",
+      title: "Отдел: срез без выгрузок",
+      goal: "Из общей картины провалиться в одно подразделение: кто там работает, какие пилоты и задачи, что с отчётностью.",
+      points: [
+        "Счётчики отдела: пилоты, риск, просрочка.",
+        "Отчётность: сдали руководители и кто ещё нет.",
+        "Списки пилотов и задач отдела ведут в те же карточки.",
+      ],
+      try: "<b>Попробуйте:</b> откройте пилот из отдела и вернитесь назад.",
+    },
+    subscribe: {
+      tag: "Календарь",
+      title: "Подписка на сроки",
+      goal: "Одна персональная ссылка, которую календарь обновляет сам: сроки задач, пилотов и отчётности.",
+      points: [
+        "Ссылка выдаётся по кнопке и обновляется в календаре автоматически.",
+        "Обновление ссылки отключает старую — на случай утечки.",
+        "Ссылка — секрет: кто её получил, видит ваши сроки.",
+      ],
+      try: "<b>Попробуйте:</b> получите ссылку и нажмите «Обновить».",
     },
     more: {
       tag: "Навигация",
@@ -480,7 +505,7 @@
       goal: "Редкие, но важные действия не засоряют главный экран: дашборд, поручения, архив, экспорт, календарь и тема.",
       points: [
         "Дашборд доступен CEO и администратору.",
-        "Экспорт в Excel и календарь — в один клик.",
+        "Экспорт в Excel, скачивание .ics и подписка на календарь — отсюда.",
         "Тема следует системной или выбирается вручную.",
       ],
       try: "<b>Попробуйте:</b> переключите тему и нажмите «Календарь».",
@@ -505,6 +530,9 @@
     submitted: false,
     report: null,
     theme: "light",
+    department: null,
+    editingComment: null,
+    subscriptionUrl: null,
     items: JSON.parse(JSON.stringify(DEMO.items)),
     draft: JSON.parse(JSON.stringify(DEMO.draft)),
   };
@@ -626,6 +654,41 @@
     return `${pageHead("Поручения", "2 активных")}${itemCard(byId("o1"))}${itemCard(byId("o2"))}`;
   }
 
+  function currentName() {
+    return state.role === "ceo" ? DEMO.ceo.name : DEMO.manager.name;
+  }
+
+  function commentsHTML(item) {
+    const mine = currentName();
+    const rows = item.comments.map((comment) => {
+      if (state.editingComment === comment.id) {
+        return `<div class="comment">
+          <textarea class="comment-input" id="editCommentInput" maxlength="500">${esc(comment.text)}</textarea>
+          <div class="comment-actions">
+            <button class="link" data-act="save-comment" data-id="${comment.id}">Сохранить</button>
+            <button class="link" data-act="cancel-edit">Отмена</button>
+          </div>
+        </div>`;
+      }
+      const own = comment.author === mine;
+      return `<div class="comment">
+        <div class="comment-head">
+          <span>${esc(comment.author)} · ${esc(comment.at)}</span>
+          ${own ? `<span class="comment-actions">
+            <button class="link" data-act="edit-comment" data-id="${comment.id}">Изменить</button>
+            <button class="link" data-act="delete-comment" data-id="${comment.id}">Удалить</button>
+          </span>` : ""}
+        </div>
+        <div class="comment-text">${esc(comment.text)}</div>
+      </div>`;
+    }).join("") || `<p class="hint">Пока нет комментариев.</p>`;
+    return `<section class="card"><h2 style="margin-bottom:6px">Комментарии · ${item.comments.length}</h2>
+      ${rows}
+      <textarea class="comment-input" id="commentInput" maxlength="500" placeholder="Комментарий к записи"></textarea>
+      <button class="btn ghost" data-act="comment">Отправить</button>
+    </section>`;
+  }
+
   function itemScreen() {
     const item = byId(state.selected);
     if (!item) return pilotsScreen();
@@ -649,11 +712,7 @@
     if (item.kind !== "pilot") {
       body += `<section class="card"><h3>История обновлений · 1</h3><p class="hint">Сегодня · ${esc(item.status)}</p></section>`;
     }
-    body += `<section class="card"><h2 style="margin-bottom:6px">Комментарии · ${item.comments.length}</h2>
-      ${item.comments.map((c) => `<div class="comment"><div class="comment-head">${esc(c.author)} · ${esc(c.at)}</div><div class="comment-text">${esc(c.text)}</div></div>`).join("") || `<p class="hint">Пока нет комментариев.</p>`}
-      <textarea class="comment-input" id="commentInput" maxlength="500" placeholder="Комментарий к записи"></textarea>
-      <button class="btn ghost" data-act="comment">Отправить</button>
-    </section>`;
+    body += commentsHTML(item);
     return `${pageHead(item.title, null, true)}
       <div class="chips">${chip(item.status)}</div>
       <div class="meta-line"><span>${item.kind === "pilot" ? "Пилот" : item.kind === "task" ? "Задача" : "Поручение"}</span><span>${esc(item.dept)}</span><span>Срок: ${esc(item.due)}</span></div>
@@ -680,7 +739,7 @@
         <div class="bar" style="margin-top:6px"><i style="width:${Math.round(total.submitted / total.managers * 100)}%"></i></div>
       </section>
       <h2 class="section-title">По отделам</h2>
-      ${DEMO.departments.map((dep) => `<section class="card dept">
+      ${DEMO.departments.map((dep) => `<section class="card dept dept-link" data-act="department" data-name="${esc(dep.name)}">
         <div class="row"><h2 style="margin:0">${esc(dep.name)}</h2><span class="hint">${dep.submitted} из ${dep.managers} отчётов</span></div>
         <div class="chips">
           ${dep.risk ? `<span class="chip s1">Под риском ${dep.risk}</span>` : ""}
@@ -691,6 +750,43 @@
       </section>`).join("")}`;
   }
 
+  function departmentScreen() {
+    const dep = DEMO.departments.find((entry) => entry.name === state.department) || DEMO.departments[0];
+    const items = state.items.filter((item) => item.dept === dep.name);
+    const pilots = items.filter((item) => item.kind === "pilot");
+    const tasks = items.filter((item) => item.kind === "task");
+    const active = pilots.filter((item) => item.status !== "Завершён");
+    return `${pageHead(dep.name, "Подразделение · неделя " + WEEK, true)}
+      ${stats([
+        [active.length, "пилотов"],
+        [dep.risk + dep.blocked, "в риске"],
+        [dep.overdue, "просрочено"],
+      ])}
+      <section class="card">
+        <h2>Отчётность</h2>
+        <p class="hint">Сдали ${dep.submitted} из ${dep.managers} руководителей</p>
+        <div class="bar" style="margin-top:6px"><i style="width:${dep.managers ? Math.round(dep.submitted / dep.managers * 100) : 0}%"></i></div>
+      </section>
+      ${pilots.length ? `<h2 class="section-title">Пилоты</h2>${pilots.map(itemCard).join("")}` : ""}
+      ${tasks.length ? `<h2 class="section-title">Задачи</h2>${tasks.map(itemCard).join("")}` : ""}
+      ${!items.length ? `<p class="hint">В этом подразделении пока нет пилотов и задач.</p>` : ""}`;
+  }
+
+  function subscribeScreen() {
+    return `${pageHead("Календарь", "Подписка на сроки", true)}
+      <section class="card">
+        <p style="font-size:13.5px">Подключите календарь к «Пульсу недели»: сроки задач, пилотов и сдача отчёта будут обновляться автоматически.</p>
+        ${state.subscriptionUrl ? `
+          <input class="cal-url" readonly value="${esc(state.subscriptionUrl)}" aria-label="Ссылка для подписки">
+          <div class="cal-actions">
+            <button class="btn ghost" data-act="copy-link">Скопировать</button>
+            <button class="btn" data-act="refresh-link">Обновить</button>
+          </div>
+          <p class="hint" style="margin-top:8px">Ссылка — секрет: кто её получил, видит ваши сроки. Обновление отключает старую.</p>` : `
+          <button class="btn block" data-act="get-link" style="margin-top:10px">Получить ссылку</button>`}
+      </section>`;
+  }
+
   function moreScreen() {
     return `${pageHead("Ещё")}
       ${state.role === "ceo" ? `<button class="list-row" data-act="dashboard">📊 Дашборд <span class="chev">›</span></button>` : ""}
@@ -698,7 +794,8 @@
       <button class="list-row" data-act="soon">🗄 Архив <span class="chev">›</span></button>
       <button class="list-row" data-act="soon">👥 Пользователи <span class="chev">›</span></button>
       <button class="list-row" data-act="soon">⬇️ Экспорт <span class="chev">›</span></button>
-      <button class="list-row" data-act="calendar">📅 Календарь <span class="chev">›</span></button>
+      <button class="list-row" data-act="calendar">📅 Скачать календарь <span class="chev">›</span></button>
+      <button class="list-row" data-act="subscribe">🔗 Подписка на календарь <span class="chev">›</span></button>
       <section class="card" style="margin-top:14px">
         <h2>Оформление</h2>
         <label class="field"><span>Тема</span>
@@ -714,6 +811,8 @@
     if (state.screen === "orders") return ordersScreen();
     if (state.screen === "item") return itemScreen();
     if (state.screen === "dashboard") return dashboardScreen();
+    if (state.screen === "department") return departmentScreen();
+    if (state.screen === "subscribe") return subscribeScreen();
     return moreScreen();
   }
 
@@ -734,6 +833,9 @@
 
   function render() {
     mini.dataset.theme = state.theme;
+    document.querySelectorAll(".role-switch button").forEach((button) => {
+      button.setAttribute("aria-pressed", String(button.dataset.role === state.role));
+    });
     miniWho.textContent = (state.role === "ceo" ? "CEO" : "Начальник отдела") + " · " + (state.role === "ceo" ? DEMO.ceo.name : DEMO.manager.name);
     miniView.innerHTML = screenHTML();
     miniView.scrollTop = 0;
@@ -787,6 +889,10 @@
     if (scenario.screen === "dashboard" && state.role !== "ceo") state.role = "ceo";
     state.screen = scenario.open ? "item" : scenario.screen;
     state.selected = scenario.open || null;
+    state.department = scenario.department || null;
+    state.editingComment = null;
+    if (state.screen === "department") state.history = [{ screen: "dashboard", selected: null }];
+    if (state.screen === "subscribe") state.history = [{ screen: "more", selected: null }];
     if (state.screen === "dashboard") state.history.push({ screen: "more", selected: null });
     render();
   }
@@ -808,6 +914,8 @@
         render();
         return;
       }
+      if (state.screen === "department") { state.screen = "dashboard"; state.selected = null; render(); return; }
+      if (state.screen === "subscribe") { state.screen = "more"; state.selected = null; render(); return; }
       const item = byId(state.selected);
       state.screen = item && item.kind === "pilot" ? "pilots" : item && item.kind === "task" ? "tasks" : "orders";
       state.selected = null;
@@ -837,12 +945,57 @@
       state.submitted = true;
       render();
       toast("Отчёт сдан");
+    } else if (action === "department") {
+      state.history.push({ screen: state.screen, selected: state.selected });
+      state.department = target.dataset.name;
+      state.screen = "department";
+      state.selected = null;
+      render();
+    } else if (action === "subscribe") {
+      state.history.push({ screen: state.screen, selected: state.selected });
+      state.screen = "subscribe";
+      state.selected = null;
+      render();
+    } else if (action === "get-link" || action === "refresh-link") {
+      const token = Math.random().toString(36).slice(2, 10);
+      state.subscriptionUrl = "https://pulse.example.com/calendar/" + token + ".ics";
+      render();
+      toast(action === "get-link" ? "Ссылка готова" : "Ссылка обновлена");
+    } else if (action === "copy-link") {
+      toast("Ссылка скопирована (демо)");
+    } else if (action === "edit-comment") {
+      state.editingComment = target.dataset.id;
+      render();
+    } else if (action === "cancel-edit") {
+      state.editingComment = null;
+      render();
+    } else if (action === "save-comment") {
+      const item = byId(state.selected);
+      const comment = item.comments.find((entry) => entry.id === target.dataset.id);
+      const input = document.getElementById("editCommentInput");
+      const text = input ? input.value.trim() : "";
+      if (!text) { toast("Комментарий не может быть пустым", "error"); return; }
+      comment.text = text;
+      comment.at = "только что";
+      state.editingComment = null;
+      render();
+      toast("Комментарий обновлён");
+    } else if (action === "delete-comment") {
+      const item = byId(state.selected);
+      item.comments = item.comments.filter((entry) => entry.id !== target.dataset.id);
+      render();
+      toast("Комментарий удалён");
     } else if (action === "comment") {
       const input = document.getElementById("commentInput");
       const text = input ? input.value.trim() : "";
       if (!text) { toast("Напишите комментарий", "error"); return; }
       const item = byId(state.selected);
-      item.comments.push({ author: state.role === "ceo" ? DEMO.ceo.name : DEMO.manager.name, at: "только что", text });
+      item.comments.push({
+        id: "c" + Date.now(),
+        author: state.role === "ceo" ? DEMO.ceo.name : DEMO.manager.name,
+        at: "только что",
+        text,
+      });
       render();
       toast("Комментарий добавлен");
     } else if (action === "calendar") {
@@ -901,6 +1054,9 @@
     state.submitted = false;
     state.report = null;
     state.theme = "light";
+    state.department = null;
+    state.editingComment = null;
+    state.subscriptionUrl = null;
     state.items = JSON.parse(JSON.stringify(DEMO.items));
     document.querySelectorAll(".role-switch button").forEach((button) => {
       button.setAttribute("aria-pressed", String(button.dataset.role === "manager"));
