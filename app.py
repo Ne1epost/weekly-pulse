@@ -94,6 +94,15 @@ class Pulse:
                     position INTEGER NOT NULL, text TEXT NOT NULL,
                     PRIMARY KEY (week, owner, slot, position)
                 );
+                CREATE TABLE IF NOT EXISTS report_drafts (
+                    week TEXT NOT NULL, owner TEXT NOT NULL, slot TEXT NOT NULL,
+                    position INTEGER NOT NULL, text TEXT NOT NULL,
+                    PRIMARY KEY (week, owner, slot, position)
+                );
+                CREATE TABLE IF NOT EXISTS comments (
+                    id INTEGER PRIMARY KEY, item_id INTEGER NOT NULL REFERENCES items(id),
+                    author_id TEXT NOT NULL REFERENCES users(id), at TEXT NOT NULL, text TEXT NOT NULL
+                );
                 CREATE TABLE IF NOT EXISTS reminders (
                     item_id INTEGER NOT NULL, due TEXT NOT NULL, milestone TEXT NOT NULL,
                     PRIMARY KEY (item_id, due, milestone)
@@ -168,10 +177,19 @@ class Pulse:
         for bucket in notes.values():
             for slot in ("done", "next"):
                 bucket[slot] = [text for _, text in sorted(bucket[slot])]
+        drafts = {}
+        for entry in db.execute(
+                "SELECT owner, slot, position, text FROM report_drafts WHERE week=?", (week,)):
+            bucket = drafts.setdefault(entry["owner"], {"done": [], "next": []})
+            bucket[entry["slot"]].append((entry["position"], entry["text"]))
+        for bucket in drafts.values():
+            for slot in ("done", "next"):
+                bucket[slot] = [text for _, text in sorted(bucket[slot])]
         participants = []
         for row in rows:
             person = dict(row)
             person["notes"] = notes.get(person["id"])
+            person["draft"] = drafts.get(person["id"])
             participants.append(person)
         return {"week": week, "due": deadline["due"] if deadline else None,
                 "participants": participants}
@@ -212,6 +230,7 @@ class Pulse:
                     for position, text in enumerate(prepared[slot], 1):
                         db.execute("INSERT INTO report_notes VALUES(?,?,?,?,?)",
                                    (week, user_id, slot, position, text))
+                db.execute("DELETE FROM report_drafts WHERE week=? AND owner=?", (week, user_id))
 
     def register(self, user_id, body):
         name = body.get("name")
@@ -282,12 +301,18 @@ class Pulse:
                     "SELECT at, payload FROM history WHERE item_id=? ORDER BY id DESC",
                     (row["id"],),
                 )
+                comments = db.execute("""
+                    SELECT comments.id, comments.at, comments.text, users.name AS author
+                    FROM comments JOIN users ON users.id = comments.author_id
+                    WHERE comments.item_id=? ORDER BY comments.id
+                """, (row["id"],)).fetchall()
                 item = {
                     **json.loads(row["payload"]), "id": row["id"], "kind": row["kind"],
                     "owner": users.get(row["owner"], {}).get("name", row["owner"]),
                     "department": users.get(row["owner"], {}).get("department", ""),
                     "history": [{"at": entry["at"], **json.loads(entry["payload"])}
                                 for entry in history],
+                    "comments": [dict(entry) for entry in comments],
                 }
                 pilot_id = item.get("pilot_id")
                 if pilot_id in pilot_titles:
@@ -471,6 +496,67 @@ class Pulse:
                         f"📋 Новое поручение\n{payload['title']}\nСрок: {payload['due']}.\n"
                         "Откройте «Пульс недели» → «Ещё» → «Поручения».")
         return item_id
+
+    def prepare_draft(self, notes):
+        if not isinstance(notes, dict):
+            raise ApiError(400, "Заполните черновик отчёта.")
+        prepared = {}
+        for slot in ("done", "next"):
+            values = notes.get(slot)
+            if not isinstance(values, list) or len(values) != 3:
+                raise ApiError(400, "В черновике должно быть по три строки.")
+            cleaned = []
+            for value in values:
+                if not isinstance(value, str) or len(value.strip()) > 300:
+                    raise ApiError(400, "Каждый пункт отчёта — до 300 символов.")
+                cleaned.append(value.strip())
+            prepared[slot] = cleaned
+        return prepared
+
+    def save_draft(self, user_id, body):
+        week = self.week_start()
+        if body.get("week") != week:
+            raise ApiError(409, "Неделя сменилась. Обновите кабинет.")
+        prepared = self.prepare_draft(body.get("notes"))
+        with self.db() as db:
+            db.execute("BEGIN IMMEDIATE")
+            user = db.execute("SELECT role FROM users WHERE id=?", (user_id,)).fetchone()
+            if not user or user["role"] != "manager":
+                raise ApiError(403, "Черновик отчёта сохраняет начальник отдела.")
+            db.execute("DELETE FROM report_drafts WHERE week=? AND owner=?", (week, user_id))
+            for slot in ("done", "next"):
+                for position, text in enumerate(prepared[slot], 1):
+                    db.execute("INSERT INTO report_drafts VALUES(?,?,?,?,?)",
+                               (week, user_id, slot, position, text))
+        return {"ok": True}
+
+    def add_comment(self, user_id, body):
+        item_id = body.get("itemId")
+        text = body.get("text")
+        if (type(item_id) is not int or not isinstance(text, str)
+                or not 1 <= len(text.strip()) <= 500):
+            raise ApiError(400, "Напишите комментарий до 500 символов.")
+        with self.db() as db:
+            author = db.execute("SELECT name, role FROM users WHERE id=?", (user_id,)).fetchone()
+            if not author or author["role"] not in ROLES:
+                raise ApiError(403, "Требуется подтверждённый профиль.")
+            item = db.execute("SELECT owner, kind, payload FROM items WHERE id=?",
+                              (item_id,)).fetchone()
+            if not item:
+                raise ApiError(404, "Запись не найдена.")
+            if author["role"] == "manager" and item["owner"] != user_id:
+                raise ApiError(403, "Комментировать можно только свои записи.")
+            if db.execute("SELECT 1 FROM task_deletions WHERE item_id=?", (item_id,)).fetchone():
+                raise ApiError(409, "Задача удалена.")
+            db.execute("INSERT INTO comments(item_id, author_id, at, text) VALUES(?,?,?,?)",
+                       (item_id, user_id, self.today().isoformat(timespec="seconds"),
+                        text.strip()))
+        if item["owner"] != user_id:
+            title = json.loads(item["payload"]).get("title", "запись")
+            self.notify(self.chat_for(item["owner"]),
+                        f"💬 Новый комментарий\n{author['name']}: {text.strip()[:200]}\n"
+                        f"Запись: {title}")
+        return {"ok": True}
 
     def notify_reporting(self, admin_id, body):
         action = body.get("action")
@@ -717,7 +803,9 @@ class Handler(BaseHTTPRequestHandler):
                 name, content_type = files[path]
                 return self.respond(200, (ROOT / "web" / name).read_bytes(),
                                     content_type + "; charset=utf-8")
-            actions = {"/api/items": Pulse.save, "/api/items/delete": Pulse.delete_task, "/api/register": Pulse.register,
+            actions = {"/api/items": Pulse.save, "/api/items/delete": Pulse.delete_task,
+                       "/api/comments": Pulse.add_comment, "/api/reporting/draft": Pulse.save_draft,
+                       "/api/register": Pulse.register,
                        "/api/roles": Pulse.assign_role,
                        "/api/reporting": Pulse.notify_reporting, "/api/reporting/submit": Pulse.submit_report, "/api/export": Pulse.export}
             if not ((self.command == "GET" and path == "/api/state") or

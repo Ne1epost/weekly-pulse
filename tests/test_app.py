@@ -313,6 +313,89 @@ class PulseTest(unittest.TestCase):
             sheet = archive.read("xl/worksheets/sheet1.xml")
         self.assertIn("Пилот-Уникальный".encode(), sheet)
 
+    # ── комментарии ────────────────────────────────────────────
+
+    def test_comment_appears_in_state(self):
+        task_id = self.task(title="С комментарием")
+        self.pulse.add_comment("1002", {"itemId": task_id, "text": "Беру в работу"})
+        state = self.pulse.state("1002")
+        item = next(entry for entry in state["items"] if entry["id"] == task_id)
+        self.assertEqual(item["comments"][0]["text"], "Беру в работу")
+        self.assertEqual(item["comments"][0]["author"], "Мария")
+
+    def test_manager_cannot_comment_foreign_item(self):
+        task_id = self.task("1003")
+        with self.assertRaises(app.ApiError) as ctx:
+            self.pulse.add_comment("1002", {"itemId": task_id, "text": "чужое"})
+        self.assertEqual(ctx.exception.status, 403)
+
+    def test_comment_notifies_owner(self):
+        self.connect("1002", 501)
+        task_id = self.task(title="Задача с вопросом")
+        self.pulse.add_comment("1004", {"itemId": task_id, "text": "Уточните, пожалуйста, срок"})
+        messages = [text for chat, text in self.sent if chat == 501]
+        self.assertTrue(any("Новый комментарий" in text and "Уточните" in text for text in messages))
+
+    def test_comment_rejected_for_deleted_task(self):
+        task_id = self.task()
+        self.pulse.delete_task("1002", {"id": task_id, "comment": "дубль"})
+        with self.assertRaises(app.ApiError) as ctx:
+            self.pulse.add_comment("1002", {"itemId": task_id, "text": "поздно"})
+        self.assertEqual(ctx.exception.status, 409)
+
+    def test_comment_length_limited(self):
+        task_id = self.task()
+        with self.assertRaises(app.ApiError):
+            self.pulse.add_comment("1002", {"itemId": task_id, "text": "x" * 501})
+        with self.assertRaises(app.ApiError):
+            self.pulse.add_comment("1002", {"itemId": task_id, "text": "   "})
+
+    # ── черновики 3+3 ──────────────────────────────────────────
+
+    def test_draft_saved_and_visible(self):
+        week = self.pulse.week_start()
+        notes = {"done": ["A", "", ""], "next": ["", "B", ""]}
+        self.pulse.save_draft("1002", {"week": week, "notes": notes})
+        participant = self.pulse.state("1002")["reporting"]["participants"][0]
+        self.assertEqual(participant["draft"], notes)
+
+    def test_submit_clears_draft(self):
+        week = self.pulse.week_start()
+        draft = {"done": ["A", "", ""], "next": ["", "B", ""]}
+        final = {"done": ["A", "B", "C"], "next": ["D", "E", "F"]}
+        self.pulse.save_draft("1002", {"week": week, "notes": draft})
+        self.pulse.submit_report("1002", {"week": week, "notes": final})
+        participant = self.pulse.state("1002")["reporting"]["participants"][0]
+        self.assertIsNone(participant["draft"])
+        self.assertEqual(participant["notes"], final)
+
+    def test_only_manager_saves_draft(self):
+        week = self.pulse.week_start()
+        with self.assertRaises(app.ApiError) as ctx:
+            self.pulse.save_draft("1004", {
+                "week": week, "notes": {"done": ["A", "B", "C"], "next": ["D", "E", "F"]},
+            })
+        self.assertEqual(ctx.exception.status, 403)
+
+    def test_draft_validation(self):
+        week = self.pulse.week_start()
+        with self.assertRaises(app.ApiError):
+            self.pulse.save_draft("1002", {
+                "week": week, "notes": {"done": ["A", "B"], "next": ["D", "E", "F"]},
+            })
+        with self.assertRaises(app.ApiError):
+            self.pulse.save_draft("1002", {
+                "week": week,
+                "notes": {"done": ["x" * 301, "B", "C"], "next": ["D", "E", "F"]},
+            })
+
+    def test_draft_week_mismatch(self):
+        with self.assertRaises(app.ApiError) as ctx:
+            self.pulse.save_draft("1002", {
+                "week": "2000-01-03", "notes": {"done": ["A", "B", "C"], "next": ["D", "E", "F"]},
+            })
+        self.assertEqual(ctx.exception.status, 409)
+
     # ── уведомления ────────────────────────────────────────────
 
     def test_registration_notifies_admins(self):
