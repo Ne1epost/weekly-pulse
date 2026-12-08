@@ -1876,7 +1876,9 @@
       go("subscribe", { tab: "more", back: { name: "more", tab: "more" } });
     }]);
     if (!wideMode) {
-      rows.push(["Широкий режим", "maximize", "", () => { enterWideMode(); }]);
+      rows.push(["На весь экран", "maximize", "", () => { enterWideMode(); }]);
+    } else {
+      rows.push(["Свернуть в обычный режим", "maximize", "", () => { exitWideMode(); }]);
     }
 
     for (const [label, iconName, count, action] of rows) {
@@ -2078,6 +2080,11 @@
   webApp?.ready();
   webApp?.expand();
   webApp?.onEvent?.("themeChanged", applyTheme);
+  webApp?.onEvent?.("fullscreenChanged", () => {
+    if (webApp?.isFullscreen || !forcedWide) return;
+    forcedWide = false;
+    syncWide(true);
+  });
   webApp?.BackButton?.onClick(back);
   applyTheme();
 
