@@ -12,6 +12,7 @@ from datetime import date, datetime, timedelta, timezone
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, parse_qsl, urlsplit
+from urllib.error import HTTPError
 from urllib.request import Request, urlopen
 from zoneinfo import ZoneInfo
 
@@ -801,7 +802,7 @@ class Pulse:
                 self.send(recipient["chat"], text, button=True)
                 result["sent"] += 1
             except Exception as error:
-                logging.warning("Ошибка рассылки отчётности (%s)", type(error).__name__)
+                logging.warning("Ошибка рассылки отчётности (%s): %s", type(error).__name__, error)
                 result["failed"] += 1
         return result
 
@@ -844,10 +845,19 @@ class Pulse:
         request = Request(f"https://api.telegram.org/bot{self.token}/{method}",
                           data=json.dumps(payload).encode(),
                           headers={"Content-Type": "application/json"})
-        with urlopen(request, timeout=35 if method == "getUpdates" else 8) as response:
-            result = json.load(response)
+        try:
+            with urlopen(request, timeout=35 if method == "getUpdates" else 8) as response:
+                result = json.load(response)
+        except HTTPError as error:
+            description = ""
+            try:
+                body = json.loads(error.read().decode("utf-8", errors="replace"))
+                description = body.get("description", "")
+            except Exception:
+                pass
+            raise RuntimeError(description or f"HTTP {error.code}") from None
         if not result["ok"]:
-            raise RuntimeError("Telegram API rejected the request")
+            raise RuntimeError(result.get("description") or "Telegram API rejected the request")
         return result["result"]
 
     def app_button(self, text, screen=""):
@@ -890,7 +900,15 @@ class Pulse:
             markup["reply_markup"] = {"inline_keyboard": [[
                 {"text": "Открыть Пульс недели", "web_app": {"url": self.url}}
             ]]}
-        self.bot("sendMessage", chat_id=chat, text=text, **markup)
+        try:
+            self.bot("sendMessage", chat_id=chat, text=text, **markup)
+        except RuntimeError as error:
+            # Если Telegram не принимает web_app-кнопку (например, домен ещё не
+            # привязан в BotFather), доставляем хотя бы текст без клавиатуры.
+            if not markup:
+                raise
+            logging.warning("Кнопка отклонена, повторяю без клавиатуры (%s)", error)
+            self.bot("sendMessage", chat_id=chat, text=text)
 
     def poll(self):
         while True:
