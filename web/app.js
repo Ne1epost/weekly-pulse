@@ -1018,14 +1018,14 @@
       back: route.back ? () => { route = route.back; render(); } : undefined,
     });
 
-    if (canCreate) {
+    if (canCreate && !wideMode) {
       const create = button("＋ " + KIND_NEW[kind], "btn block list-action", () => {
         openEditor(kind, null, { name: "list", kind, tab: route.tab });
       });
       root.append(create);
     }
 
-    if (all.length > 4) {
+    if (all.length > 4 && !wideMode) {
       const search = document.createElement("input");
       search.className = "search";
       search.type = "search";
@@ -1962,17 +1962,9 @@
     rows.push(["Экспорт", "export", "", () => {
       go("export", { tab: "more", back: { name: "more", tab: "more" } });
     }]);
-    rows.push(["Скачать календарь", "calendar", "", () => {
-      downloadCalendar().catch((error) => toast(error.message, "error"));
-    }]);
-    rows.push(["Подписка на календарь", "calendar", "", () => {
+    rows.push(["Календарь", "calendar", "", () => {
       go("subscribe", { tab: "more", back: { name: "more", tab: "more" } });
     }]);
-    if (!wideMode) {
-      rows.push(["На весь экран", "maximize", "", () => { enterWideMode(); }]);
-    } else {
-      rows.push(["Свернуть в обычный режим", "maximize", "", () => { exitWideMode(); }]);
-    }
 
     for (const [label, iconName, count, action] of rows) {
       const row = el("button", "list-row");

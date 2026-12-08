@@ -16,6 +16,10 @@
 
 Скрипт проверит Python и `cloudflared`, создаст `config.local.json`, поднимет HTTPS-туннель, спросит токен бота и запустит приложение. Подробнее — [docs/DEPLOY.md](docs/DEPLOY.md).
 
+## UI-ревью
+
+Разбор лишних кнопок и упрощений — [docs/UI-REVIEW.md](docs/UI-REVIEW.md).
+
 ## Правило прототипа
 
 Любая доработка UI считается завершённой только после обновления `prototype.html` / `prototype-desktop.html` и пуша в git. Полный чек-лист — [AGENTS.md](AGENTS.md).
