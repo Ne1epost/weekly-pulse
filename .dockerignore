@@ -1,0 +1,16 @@
+.git
+.github
+node_modules
+tests
+docs
+prototype.html
+prototype-desktop.html
+deploy.sh
+config.local.json
+config.local.json.bak
+*.sqlite3
+*.sqlite3-*
+.env
+__pycache__
+*.pyc
+*.md

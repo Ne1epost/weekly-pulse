@@ -1,0 +1,30 @@
+app = "weekly-pulse-ne1epost"
+primary_region = "ams"
+
+[env]
+  HOST = "0.0.0.0"
+  PORT = "8080"
+  PULSE_DB = "/data/pulse.sqlite3"
+
+[http_service]
+  internal_port = 8080
+  force_https = true
+  auto_stop_machines = false
+  auto_start_machines = true
+  min_machines_running = 1
+
+  [[http_service.checks]]
+    grace_period = "10s"
+    interval = "15s"
+    method = "GET"
+    timeout = "5s"
+    path = "/"
+
+[[mounts]]
+  source = "pulse_data"
+  destination = "/data"
+
+[[vm]]
+  cpu_kind = "shared"
+  cpus = 1
+  memory = "256mb"

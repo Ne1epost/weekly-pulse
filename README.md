@@ -16,6 +16,18 @@
 
 Скрипт проверит Python и `cloudflared`, создаст `config.local.json`, поднимет HTTPS-туннель, спросит токен бота и запустит приложение. Подробнее — [docs/DEPLOY.md](docs/DEPLOY.md).
 
+## Oracle Cloud (24/7, без переписывания)
+
+Инструкция — [docs/ORACLE.md](docs/ORACLE.md). Always Free VM, Ubuntu, Caddy, systemd; установка одной командой:
+
+```sh
+sudo DOMAIN=pulse.example.com ADMIN_ID=212724368 ADMIN_NAME=Ne1epost ./deploy-vps.sh
+```
+
+## Fly.io (24/7)
+
+Инструкция и оценка стоимости — [docs/FLY.md](docs/FLY.md). Кратко: `Dockerfile` + `fly.toml`, один Machine, volume `/data`, секреты `BOT_TOKEN` и `PULSE_USERS`, `fly deploy --ha=false`. На Free plan с картой укладывается в $5/мес.
+
 ## Запуск
 
 1. Создайте тестового бота через [@BotFather](https://t.me/BotFather).
