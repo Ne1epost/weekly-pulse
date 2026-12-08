@@ -37,9 +37,9 @@ npx wrangler login
 npx wrangler d1 create weekly-pulse-db
 # скопируйте database_id в wrangler.toml
 npx wrangler d1 execute weekly-pulse-db --remote --file=worker/schema.sql
-npx wrangler secret put BOT_TOKEN
-npx wrangler secret put SETUP_KEY
-npx wrangler deploy
+npx wrangler secret put BOT_TOKEN --config ./wrangler.toml
+npx wrangler secret put SETUP_KEY --config ./wrangler.toml
+npx wrangler deploy --config ./wrangler.toml
 ```
 
 2. Установите webhook:
@@ -71,3 +71,29 @@ curl https://<worker>.<subdomain>.workers.dev/health
 - Один Worker и одна D1; long polling больше нет, только webhook.
 - `SETUP_KEY` — отдельный секрет, не равен токену бота.
 - `BOT_USERNAME` в конфиге пока не используется; можно заполнить позже.
+
+## Доступность в РФ
+
+`*.workers.dev` в России нестабилен: с части сетей TLS-соединение зависает, хотя `dash.cloudflare.com` и `api.cloudflare.com` открываются. Проверка через check-host с российских узлов дала 200 на 3 из 5 узлов; с Mac в этой сети — таймаут.
+
+Для продакшена нужен **свой домен** на Cloudflare:
+1. Добавьте домен в Cloudflare (или купите `.ru`).
+2. Workers → weekly-pulse → Settings → Domains & Routes → Add custom domain.
+3. `https://pulse.example.ru` будет открываться без зависимости от `workers.dev`.
+
+До этого спайк доступен не у всех операторов. Бот при этом может принимать webhook (Telegram ходит на Cloudflare), но Mini App у пользователя не откроется.
+
+## Текущий деплой
+
+- Worker: `weekly-pulse`, URL `https://weekly-pulse.<subdomain>.workers.dev`.
+- D1: `weekly-pulse-db`, 14 таблиц.
+- `SETUP_KEY` задан.
+- `BOT_TOKEN` пока не задан — без него `/api/state` отвечает 401, `/setup` не поставит webhook.
+
+После `wrangler secret put BOT_TOKEN` вызовите:
+
+```sh
+curl "https://weekly-pulse.<subdomain>.workers.dev/setup?key=<SETUP_KEY>"
+```
+
+Мини-приложение: `https://weekly-pulse.<subdomain>.workers.dev/`.

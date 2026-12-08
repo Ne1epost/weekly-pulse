@@ -12,7 +12,7 @@ enabled = true
 [[d1_databases]]
 binding = "DB"
 database_name = "weekly-pulse-db"
-database_id = "00000000-0000-0000-0000-000000000000"
+database_id = "409d66d1-315e-4fde-bb6a-e453f8807cf5"
 
 [vars]
 BOT_USERNAME = "weekly_pulse_bot"
