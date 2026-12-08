@@ -182,6 +182,56 @@ class PulseTest(unittest.TestCase):
         second = self.pulse.state("1002")["reporting"]["participants"][0]["submitted_at"]
         self.assertEqual(first, second)
 
+    def test_submit_stores_3_3(self):
+        week = self.pulse.week_start()
+        notes = {"done": ["Закрыли пилот", "Наняли двоих", "Согласовали бюджет"],
+                 "next": ["Запустить доставку", "Проверить SLA", "Подготовить отчёт"]}
+        self.pulse.submit_report("1002", {"week": week, "notes": notes})
+        participant = self.pulse.state("1002")["reporting"]["participants"][0]
+        self.assertEqual(participant["notes"], notes)
+
+    def test_ceo_sees_3_3_of_managers(self):
+        week = self.pulse.week_start()
+        notes = {"done": ["A", "B", "C"], "next": ["D", "E", "F"]}
+        self.pulse.submit_report("1002", {"week": week, "notes": notes})
+        participants = self.pulse.state("1004")["reporting"]["participants"]
+        person = next(item for item in participants if item["name"] == "Мария")
+        self.assertEqual(person["notes"], notes)
+        other = next(item for item in participants if item["name"] == "Олег")
+        self.assertIsNone(other["notes"])
+
+    def test_submit_requires_all_six_notes(self):
+        week = self.pulse.week_start()
+        with self.assertRaises(app.ApiError) as ctx:
+            self.pulse.submit_report("1002", {
+                "week": week, "notes": {"done": ["A", "B"], "next": ["D", "E", "F"]},
+            })
+        self.assertEqual(ctx.exception.status, 400)
+        with self.assertRaises(app.ApiError):
+            self.pulse.submit_report("1002", {
+                "week": week, "notes": {"done": ["A", "", "C"], "next": ["D", "E", "F"]},
+            })
+
+    def test_note_length_limited(self):
+        week = self.pulse.week_start()
+        with self.assertRaises(app.ApiError):
+            self.pulse.submit_report("1002", {
+                "week": week,
+                "notes": {"done": ["x" * 301, "B", "C"], "next": ["D", "E", "F"]},
+            })
+
+    def test_resubmit_updates_notes_and_keeps_time(self):
+        week = self.pulse.week_start()
+        self.pulse.submit_report("1002", {
+            "week": week, "notes": {"done": ["A", "B", "C"], "next": ["D", "E", "F"]},
+        })
+        first = self.pulse.state("1002")["reporting"]["participants"][0]["submitted_at"]
+        second_notes = {"done": ["A2", "B2", "C2"], "next": ["D2", "E2", "F2"]}
+        self.pulse.submit_report("1002", {"week": week, "notes": second_notes})
+        state = self.pulse.state("1002")["reporting"]["participants"][0]
+        self.assertEqual(state["submitted_at"], first)
+        self.assertEqual(state["notes"], second_notes)
+
     def test_report_week_mismatch_rejected(self):
         with self.assertRaises(app.ApiError) as ctx:
             self.pulse.submit_report("1002", {"week": "2000-01-03"})

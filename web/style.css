@@ -303,3 +303,14 @@ details.card[open] summary { margin-bottom: 12px; }
 
 .link { background: none; border: 0; padding: 0; color: var(--accent); font-weight: 600; text-align: left; }
 .pilot-link { display: flex; align-items: center; gap: 8px; margin: -6px 0 14px; font-size: 14px; min-height: 24px; }
+
+.note-input { min-height: 44px; margin-bottom: 8px; }
+.notes-read h3, .card h3 + .note-input { margin-top: 0; }
+.notes-read ol { margin: 4px 0 10px; padding-left: 20px; }
+.notes-read li { margin: 2px 0; }
+details.notes { margin-top: 12px; border-top: 1px solid var(--line); padding-top: 10px; }
+details.notes summary { font-weight: 600; cursor: pointer; }
+.note-person { padding: 10px 0; border-bottom: 1px dashed var(--line); }
+.note-person:last-child { border-bottom: 0; }
+.note-person h4 { margin: 8px 0 2px; font-size: 12px; color: var(--muted); }
+.note-person ol { margin: 2px 0 6px; padding-left: 18px; }

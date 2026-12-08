@@ -89,6 +89,11 @@ class Pulse:
                     week TEXT NOT NULL, owner TEXT NOT NULL REFERENCES users(id),
                     submitted_at TEXT NOT NULL, PRIMARY KEY (week, owner)
                 );
+                CREATE TABLE IF NOT EXISTS report_notes (
+                    week TEXT NOT NULL, owner TEXT NOT NULL, slot TEXT NOT NULL,
+                    position INTEGER NOT NULL, text TEXT NOT NULL,
+                    PRIMARY KEY (week, owner, slot, position)
+                );
                 CREATE TABLE IF NOT EXISTS reminders (
                     item_id INTEGER NOT NULL, due TEXT NOT NULL, milestone TEXT NOT NULL,
                     PRIMARY KEY (item_id, due, milestone)
@@ -149,27 +154,64 @@ class Pulse:
             "(users.role='manager' OR report_submissions.owner IS NOT NULL)")
         parameters = (week, user["id"]) if user["role"] == "manager" else (week,)
         rows = db.execute("""
-            SELECT users.name, users.department, report_submissions.submitted_at,
+            SELECT users.id, users.name, users.department, report_submissions.submitted_at,
                    chats.chat IS NOT NULL AS bot_connected
             FROM users LEFT JOIN report_submissions
                 ON report_submissions.owner=users.id AND report_submissions.week=?
             LEFT JOIN chats ON chats.owner=users.id
             WHERE """ + scope + " ORDER BY users.department, users.name", parameters)
+        notes = {}
+        for entry in db.execute(
+                "SELECT owner, slot, position, text FROM report_notes WHERE week=?", (week,)):
+            bucket = notes.setdefault(entry["owner"], {"done": [], "next": []})
+            bucket[entry["slot"]].append((entry["position"], entry["text"]))
+        for bucket in notes.values():
+            for slot in ("done", "next"):
+                bucket[slot] = [text for _, text in sorted(bucket[slot])]
+        participants = []
+        for row in rows:
+            person = dict(row)
+            person["notes"] = notes.get(person["id"])
+            participants.append(person)
         return {"week": week, "due": deadline["due"] if deadline else None,
-                "participants": [dict(row) for row in rows]}
+                "participants": participants}
+
+    def prepare_notes(self, notes):
+        if not isinstance(notes, dict):
+            raise ApiError(400, "Заполните 3 результата и 3 задачи на неделю.")
+        prepared = {}
+        for slot in ("done", "next"):
+            values = notes.get(slot)
+            if not isinstance(values, list) or len(values) != 3:
+                raise ApiError(400, "Заполните 3 результата и 3 задачи на неделю.")
+            cleaned = []
+            for value in values:
+                if not isinstance(value, str) or not 1 <= len(value.strip()) <= 300:
+                    raise ApiError(400, "Каждый пункт отчёта — до 300 символов.")
+                cleaned.append(value.strip())
+            prepared[slot] = cleaned
+        return prepared
 
     def submit_report(self, user_id, body):
         now = self.today()
         week = self.week_start(now)
         if body.get("week") != week:
             raise ApiError(409, "Неделя сменилась. Обновите кабинет и проверьте отчёт.")
+        notes = body.get("notes")
         with self.db() as db:
             db.execute("BEGIN IMMEDIATE")
             user = db.execute("SELECT role FROM users WHERE id=?", (user_id,)).fetchone()
             if not user or user["role"] != "manager":
                 raise ApiError(403, "Отчёт сдаёт начальник отдела.")
+            prepared = self.prepare_notes(notes) if notes is not None else None
             db.execute("INSERT OR IGNORE INTO report_submissions VALUES(?,?,?)",
                        (week, user_id, now.isoformat(timespec="seconds")))
+            if prepared is not None:
+                db.execute("DELETE FROM report_notes WHERE week=? AND owner=?", (week, user_id))
+                for slot in ("done", "next"):
+                    for position, text in enumerate(prepared[slot], 1):
+                        db.execute("INSERT INTO report_notes VALUES(?,?,?,?,?)",
+                                   (week, user_id, slot, position, text))
 
     def register(self, user_id, body):
         name = body.get("name")
