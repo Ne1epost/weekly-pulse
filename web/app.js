@@ -28,6 +28,8 @@
     archive: '<rect x="3.5" y="5" width="17" height="4" rx="1"/><path d="M5.5 9v10h13V9M10 13h4"/>',
     export: '<path d="M12 4v10m0 0 4-4m-4 4-4-4M5 16v3h14v-3"/>',
     order: '<path d="M6 4h9l3 3v13H6z"/><path d="M9 9h6M9 13h6M9 17h4"/>',
+    chart: '<path d="M4 20V10M10 20V4M16 20v-7M22 20H2"/>',
+    calendar: '<rect x="4" y="5" width="16" height="15" rx="2"/><path d="M8 3v4M16 3v4M4 10h16M9 14h2M13 14h2M9 17h2"/>',
   };
 
   let state = null;
@@ -356,7 +358,7 @@
     const root = el("div", "screen");
     view.replaceChildren(root);
 
-    const deep = ["detail", "edit", "users", "archive", "export"].includes(route.name)
+    const deep = ["detail", "edit", "users", "archive", "export", "dashboard"].includes(route.name)
       || (route.name === "list" && Boolean(route.back));
     if (webApp?.BackButton) {
       if (deep) webApp.BackButton.show(); else webApp.BackButton.hide();
@@ -370,6 +372,7 @@
     else if (route.name === "users") renderUsers(root);
     else if (route.name === "archive") renderArchive(root);
     else if (route.name === "export") renderExport(root);
+    else if (route.name === "dashboard") renderDashboard(root);
     else renderHome(root);
 
     window.scrollTo(0, 0);
@@ -884,18 +887,19 @@
     const own = item.owner === state.user.name && (item.department || "") === (state.user.department || "");
     const canEdit = state.user.role === "manager" && own;
     const canDelete = item.kind === "task" && (state.user.role === "admin" || (state.user.role === "manager" && own));
-    if (canEdit || canDelete) {
-      const actions = el("div", "form-actions");
-      if (canEdit) {
-        actions.append(button("Обновить", "btn block", () => {
-          openEditor(item.kind, item.id, { name: "detail", id: item.id, tab: route.tab });
-        }));
-      }
-      if (canDelete) {
-        actions.append(button("Удалить задачу", "btn ghost block", () => deleteTask(item)));
-      }
-      root.append(actions);
+    const actions = el("div", "form-actions");
+    if (canEdit) {
+      actions.append(button("Обновить", "btn block", () => {
+        openEditor(item.kind, item.id, { name: "detail", id: item.id, tab: route.tab });
+      }));
     }
+    if (canDelete) {
+      actions.append(button("Удалить задачу", "btn ghost block", () => deleteTask(item)));
+    }
+    actions.append(button("Добавить в календарь", "btn ghost block", () => {
+      downloadCalendar(item.id).catch((error) => toast(error.message, "error"));
+    }));
+    root.append(actions);
   }
 
   /* ── editor ── */
@@ -1225,11 +1229,120 @@
     root.append(form);
   }
 
+  function renderDashboard(root) {
+    if (state.user.role !== "ceo" && state.user.role !== "admin") {
+      go("more", { tab: "more" });
+      return;
+    }
+    head(root, "Дашборд", {
+      back: () => go("more", { tab: "more" }),
+      sub: "Неделя " + weekLabel(state.reporting.week),
+    });
+    const departments = new Map();
+    const bucket = (name) => {
+      const key = name || "Без подразделения";
+      if (!departments.has(key)) {
+        departments.set(key, { name: key, pilots: 0, blocked: 0, risk: 0, tasks: 0, overdue: 0, managers: 0, submitted: 0 });
+      }
+      return departments.get(key);
+    };
+    for (const person of state.reporting.participants || []) {
+      const entry = bucket(person.department);
+      entry.managers += 1;
+      if (person.submitted_at) entry.submitted += 1;
+    }
+    for (const item of state.items) {
+      const entry = bucket(item.department);
+      if (item.kind === "pilot" && item.status !== "Завершён") {
+        entry.pilots += 1;
+        if (item.status === "Заблокирован") entry.blocked += 1;
+        if (item.status === "Под риском") entry.risk += 1;
+      }
+      if (item.kind === "task" && item.status !== "Завершён") {
+        entry.tasks += 1;
+        if (isOverdue(item)) entry.overdue += 1;
+      }
+    }
+    const rows = [...departments.values()].sort((a, b) =>
+      (b.blocked + b.risk + b.overdue) - (a.blocked + a.risk + a.overdue)
+      || a.name.localeCompare(b.name, "ru"));
+    const total = rows.reduce((acc, entry) => ({
+      pilots: acc.pilots + entry.pilots,
+      attention: acc.attention + entry.blocked + entry.risk,
+      overdue: acc.overdue + entry.overdue,
+      submitted: acc.submitted + entry.submitted,
+      managers: acc.managers + entry.managers,
+    }), { pilots: 0, attention: 0, overdue: 0, submitted: 0, managers: 0 });
+
+    root.append(stats([
+      [total.pilots, "пилотов"],
+      [total.attention, "в риске"],
+      [total.overdue, "просрочено"],
+    ]));
+
+    const reportCard = el("section", "card");
+    reportCard.append(el("h2", null, "Отчётность"));
+    reportCard.append(el("p", "hint", "Сдали " + total.submitted + " из " + total.managers + " руководителей"));
+    const reportBar = el("div", "bar" + (total.managers && total.submitted === total.managers ? " ok" : ""));
+    const reportFill = el("i");
+    reportFill.style.width = (total.managers ? Math.round((total.submitted / total.managers) * 100) : 0) + "%";
+    reportBar.append(reportFill);
+    reportCard.append(reportBar);
+    root.append(reportCard);
+
+    sectionTitle(root, "По отделам");
+    if (!rows.length) {
+      root.append(emptyBlock("Нет данных", "Как только появятся пилоты и руководители, здесь будет сводка."));
+      return;
+    }
+    for (const entry of rows) {
+      const card = el("section", "card dept");
+      const top = el("div", "card-head");
+      top.append(el("h2", null, entry.name));
+      top.append(el("span", "muted", entry.submitted + " из " + entry.managers + " отчётов"));
+      card.append(top);
+      const chips = el("div", "chips");
+      if (entry.blocked) chips.append(el("span", "chip s2", "Заблокировано " + entry.blocked));
+      if (entry.risk) chips.append(el("span", "chip s1", "Под риском " + entry.risk));
+      if (entry.overdue) chips.append(el("span", "chip s2", "Просрочено " + entry.overdue));
+      if (!chips.children.length) chips.append(el("span", "chip s0", "Без рисков"));
+      card.append(chips);
+      const meta = el("div", "dept-stats");
+      meta.append(el("span", null, "Пилоты: " + entry.pilots));
+      meta.append(el("span", null, "Задачи: " + entry.tasks));
+      card.append(meta);
+      root.append(card);
+    }
+  }
+
+  function downloadCalendar(itemId) {
+    const suffix = itemId ? "?item=" + itemId : "";
+    const headers = { "X-Telegram-Init-Data": webApp?.initData || "" };
+    return fetch("/api/calendar" + suffix, { headers }).then(async (response) => {
+      if (!response.ok) {
+        const data = await response.json().catch(() => null);
+        throw new Error((data && data.error) || "Не удалось получить календарь.");
+      }
+      const blob = await response.blob();
+      const link = document.createElement("a");
+      link.href = URL.createObjectURL(blob);
+      link.download = "weekly-pulse.ics";
+      link.click();
+      setTimeout(() => URL.revokeObjectURL(link.href), 60000);
+      toast("Календарь скачан");
+    });
+  }
+
   function renderMore(root) {
     head(root, "Ещё");
     const role = state.user.role;
     const orders = state.items.filter((item) => item.kind === "order").length;
     const rows = [];
+    if (role === "ceo" || role === "admin") {
+      rows.push(["Дашборд", "chart", "", () => {
+        go("dashboard", { tab: "more", back: { name: "more", tab: "more" } });
+      }]);
+    }
     rows.push(["Поручения", "order", orders ? String(orders) : "", () => {
       query = "";
       dueFilter = "all";
@@ -1249,6 +1362,9 @@
     }
     rows.push(["Экспорт", "export", "", () => {
       go("export", { tab: "more", back: { name: "more", tab: "more" } });
+    }]);
+    rows.push(["Календарь", "calendar", "", () => {
+      downloadCalendar().catch((error) => toast(error.message, "error"));
     }]);
 
     for (const [label, iconName, count, action] of rows) {

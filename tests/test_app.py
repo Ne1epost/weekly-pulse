@@ -490,6 +490,38 @@ class PulseTest(unittest.TestCase):
         })
         self.assertTrue(item_id)
 
+    # ── календарь ──────────────────────────────────────────────
+
+    def test_calendar_contains_item(self):
+        self.task(title="Сдать отчёт, проверить; всё")
+        payload = self.pulse.calendar("1002")
+        self.assertTrue(payload.startswith("BEGIN:VCALENDAR"))
+        self.assertIn("DTSTART;VALUE=DATE:20261230", payload)
+        self.assertIn("Сдать отчёт\\, проверить\\; всё", payload)
+        self.assertIn("TRIGGER:-P1D", payload)
+
+    def test_calendar_can_filter_one_item(self):
+        first = self.task(title="Первая запись")
+        self.task(title="Вторая запись")
+        payload = self.pulse.calendar("1002", first)
+        self.assertIn("Первая запись", payload)
+        self.assertNotIn("Вторая запись", payload)
+
+    def test_calendar_includes_report_deadline_for_manager(self):
+        week = self.pulse.week_start()
+        today = self.pulse.today().date().isoformat()
+        with self.pulse.db() as db:
+            db.execute("INSERT OR REPLACE INTO reporting_weeks VALUES(?,?)", (week, today))
+        payload = self.pulse.calendar("1002")
+        self.assertIn("Сдать отчёт", payload)
+        self.assertIn("pulse-report-", payload)
+
+    def test_calendar_requires_confirmed_role(self):
+        self.pulse.register("1005", {"name": "Без роли", "department": "Отдел", "role": "manager"})
+        with self.assertRaises(app.ApiError) as ctx:
+            self.pulse.calendar("1005")
+        self.assertEqual(ctx.exception.status, 403)
+
     # ── экспорт ────────────────────────────────────────────────
 
     def test_export_returns_xlsx_package(self):

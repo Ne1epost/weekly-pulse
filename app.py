@@ -7,10 +7,10 @@ import sqlite3
 import threading
 import time
 from contextlib import contextmanager
-from datetime import date, datetime, timedelta
+from datetime import date, datetime, timedelta, timezone
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from urllib.parse import parse_qsl, urlsplit
+from urllib.parse import parse_qs, parse_qsl, urlsplit
 from urllib.request import Request, urlopen
 from zoneinfo import ZoneInfo
 
@@ -22,6 +22,32 @@ STAGES = ("Подготовка", "Проверка", "Подведение ит
 KINDS = ("task", "pilot", "order")
 ROLES = ("manager", "ceo", "admin")
 ROLE_NAMES = {"manager": "Начальник отдела", "ceo": "CEO", "admin": "Администратор"}
+KIND_NAMES = {"task": "Задача", "pilot": "Пилот", "order": "Поручение"}
+
+
+def ics_escape(value):
+    return (str(value).replace("\\", "\\\\").replace(";", "\\;")
+            .replace(",", "\\,").replace("\r", "").replace("\n", "\\n"))
+
+
+def ics_fold(line):
+    raw = line.encode("utf-8")
+    if len(raw) <= 75:
+        return line
+    chunks = []
+    position = 0
+    while position < len(raw):
+        limit = 75 if position == 0 else 74
+        end = min(position + limit, len(raw))
+        while end > position:
+            try:
+                text = raw[position:end].decode("utf-8")
+                break
+            except UnicodeDecodeError:
+                end -= 1
+        chunks.append(("" if position == 0 else " ") + text)
+        position = end
+    return "\r\n".join(chunks)
 
 
 class ApiError(Exception):
@@ -332,6 +358,67 @@ class Pulse:
         if user["role"] == "admin":
             result["users"] = list(users.values())
         return result
+
+    def calendar(self, user_id, item_id=None):
+        state = self.state(user_id)
+        user = state["user"]
+        if not user or not user["role"]:
+            raise ApiError(403, "Требуется подтверждённая роль.")
+        if item_id is not None and (type(item_id) is not int or item_id <= 0):
+            raise ApiError(400, "Некорректная запись.")
+        stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
+        events = []
+
+        def add_event(uid, due, summary, description):
+            start = date.fromisoformat(due)
+            end = start + timedelta(days=1)
+            events.append([
+                "BEGIN:VEVENT",
+                f"UID:{uid}@weekly-pulse",
+                f"DTSTAMP:{stamp}",
+                f"DTSTART;VALUE=DATE:{start.strftime('%Y%m%d')}",
+                f"DTEND;VALUE=DATE:{end.strftime('%Y%m%d')}",
+                f"SUMMARY:{ics_escape(summary)}",
+                f"DESCRIPTION:{ics_escape(description)}",
+                "BEGIN:VALARM",
+                "ACTION:DISPLAY",
+                "DESCRIPTION:Напоминание «Пульс недели»",
+                "TRIGGER:-P1D",
+                "END:VALARM",
+                "END:VEVENT",
+            ])
+
+        for item in state["items"]:
+            if item_id is not None and item["id"] != item_id:
+                continue
+            due = item.get("due")
+            if not due:
+                continue
+            try:
+                date.fromisoformat(due)
+            except ValueError:
+                continue
+            parts = [KIND_NAMES.get(item["kind"], item["kind"]), item.get("status", "")]
+            if item.get("department"):
+                parts.append(item["department"])
+            if item.get("pilot"):
+                parts.append("Пилот: " + item["pilot"]["title"])
+            add_event(f"pulse-{item['id']}", due, item.get("title", "Запись"),
+                      " · ".join(part for part in parts if part))
+
+        if item_id is None:
+            report = state.get("reporting") or {}
+            if report.get("due") and user["role"] == "manager":
+                add_event(f"pulse-report-{report['week']}", report["due"],
+                          "Сдать отчёт «Пульс недели»",
+                          f"Неделя с {report['week']} · 3 результата и 3 задачи")
+
+        lines = ["BEGIN:VCALENDAR", "VERSION:2.0", "PRODID:-//Weekly Pulse//RU",
+                 "CALSCALE:GREGORIAN"]
+        for event in events:
+            lines.extend(event)
+        lines.append("END:VCALENDAR")
+        return "\r\n".join(ics_fold(line) for line in lines) + "\r\n"
 
     def export(self, user_id, body):
         state = self.state(user_id)
@@ -781,6 +868,8 @@ class Handler(BaseHTTPRequestHandler):
                 attachment=None):
         if isinstance(payload, dict):
             payload = json.dumps(payload, ensure_ascii=False).encode()
+        elif isinstance(payload, str):
+            payload = payload.encode("utf-8")
         self.send_response(status)
         self.send_header("Content-Type", content_type)
         self.send_header("Content-Length", str(len(payload)))
@@ -803,6 +892,15 @@ class Handler(BaseHTTPRequestHandler):
                 name, content_type = files[path]
                 return self.respond(200, (ROOT / "web" / name).read_bytes(),
                                     content_type + "; charset=utf-8")
+            if self.command == "GET" and path == "/api/calendar":
+                pulse = self.server.pulse
+                user_id = telegram(self.headers.get("X-Telegram-Init-Data", ""),
+                                   pulse.token, time.time())
+                raw = parse_qs(urlsplit(self.path).query).get("item", [""])[0]
+                item_id = int(raw) if raw.isdigit() else None
+                payload = pulse.calendar(user_id, item_id)
+                return self.respond(200, payload, "text/calendar; charset=utf-8",
+                                    attachment="weekly-pulse.ics")
             actions = {"/api/items": Pulse.save, "/api/items/delete": Pulse.delete_task,
                        "/api/comments": Pulse.add_comment, "/api/reporting/draft": Pulse.save_draft,
                        "/api/register": Pulse.register,
