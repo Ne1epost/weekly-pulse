@@ -2077,6 +2077,32 @@
 
   /* ── boot ── */
 
+  let bootApplied = false;
+  const bootScreen = (() => {
+    try {
+      const query = new URLSearchParams(location.search).get("s");
+      return decodeURIComponent(query || webApp?.initDataUnsafe?.start_param || "");
+    } catch {
+      return "";
+    }
+  })();
+
+  function applyBootScreen() {
+    if (bootApplied) return;
+    bootApplied = true;
+    if (!bootScreen) return;
+    if (bootScreen === "pilots") route = tabRoute("pilots");
+    else if (bootScreen === "tasks") route = tabRoute("tasks");
+    else if (bootScreen === "subscribe") {
+      route = { name: "subscribe", tab: "more", back: { name: "more", tab: "more" } };
+    } else if (bootScreen === "dashboard" && ["ceo", "admin"].includes(state?.user?.role)) {
+      route = { name: "dashboard", tab: "more", back: { name: "more", tab: "more" } };
+    } else if (bootScreen === "report") {
+      route = { name: "home", tab: "home" };
+      setTimeout(() => document.querySelector(".report-card")?.scrollIntoView({ block: "start", behavior: "smooth" }), 250);
+    }
+  }
+
   webApp?.ready();
   webApp?.expand();
   webApp?.onEvent?.("themeChanged", applyTheme);
@@ -2112,6 +2138,7 @@
         state = next;
         wideMode = computeWide() && Boolean(next.user?.role);
         document.body.classList.toggle("wide", wideMode);
+        applyBootScreen();
         render();
       })
       .catch((error) => {
