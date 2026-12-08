@@ -1,0 +1,915 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Пульс недели — кликабельный прототип</title>
+<style>
+  :root {
+    --page: #0E1522;
+    --page-soft: #141D2C;
+    --page-line: #263247;
+    --page-ink: #E9EEF7;
+    --page-muted: #93A0B5;
+    --accent: #7FA4FF;
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; min-height: 100%; }
+  body {
+    font: 15px/1.45 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+    background: radial-gradient(90% 60% at 50% 0%, #172236 0%, var(--page) 60%);
+    color: var(--page-ink);
+  }
+  button { font: inherit; cursor: pointer; }
+  h1, h2, h3, p { margin: 0; }
+
+  .demo-top {
+    position: sticky; top: 0; z-index: 20;
+    display: flex; align-items: center; gap: 16px; flex-wrap: wrap;
+    padding: 14px 24px;
+    background: color-mix(in srgb, var(--page) 88%, transparent);
+    border-bottom: 1px solid var(--page-line);
+    backdrop-filter: blur(12px);
+  }
+  .demo-brand { display: flex; align-items: baseline; gap: 10px; margin-right: auto; }
+  .demo-brand b { font-size: 17px; letter-spacing: -.01em; white-space: nowrap; }
+  .demo-brand span { color: var(--page-muted); font-size: 12.5px; }
+  .role-switch { display: flex; gap: 4px; padding: 3px; border: 1px solid var(--page-line); border-radius: 11px; background: var(--page-soft); }
+  .role-switch button {
+    min-height: 34px; padding: 0 12px; border: 0; border-radius: 8px;
+    background: none; color: var(--page-muted); font-weight: 600; font-size: 13px;
+  }
+  .role-switch button[aria-pressed="true"] { background: #24324a; color: #fff; }
+  .reset {
+    min-height: 34px; padding: 0 12px; border-radius: 9px;
+    border: 1px solid var(--page-line); background: none; color: var(--page-muted);
+    font-size: 13px;
+  }
+
+  .demo-grid > * { min-width: 0; }
+  .scenarios, #scenarioList { min-width: 0; max-width: 100%; }
+
+  .demo-grid {
+    display: grid;
+    grid-template-columns: 232px minmax(400px, 470px) minmax(320px, 1fr);
+    gap: 26px;
+    max-width: 1360px;
+    margin: 0 auto;
+    padding: 26px 24px 48px;
+    align-items: start;
+  }
+
+  .scenarios { position: sticky; top: 86px; }
+  .scenarios h2 { font-size: 11px; letter-spacing: .08em; text-transform: uppercase; color: var(--page-muted); margin: 0 0 10px 4px; }
+  .scenario {
+    display: flex; align-items: center; gap: 10px; width: 100%;
+    padding: 10px 12px; margin-bottom: 5px;
+    border: 1px solid transparent; border-radius: 10px;
+    background: none; color: var(--page-muted); text-align: left; font-size: 13.5px;
+  }
+  .scenario:hover { background: var(--page-soft); color: var(--page-ink); }
+  .scenario[aria-current="true"] { background: #1D2A40; border-color: #2D3D58; color: #fff; }
+  .scenario .n { width: 20px; color: #5E6C82; font-size: 12px; }
+  .scenarios .hint { margin: 12px 4px 0; color: var(--page-muted); font-size: 12px; line-height: 1.5; }
+
+  .phone-wrap { display: grid; justify-items: center; }
+  .phone {
+    position: sticky; top: 86px;
+    width: 390px; height: 790px;
+    padding: 10px; border-radius: 46px;
+    background: linear-gradient(160deg, #0B0F17, #101725);
+    border: 1px solid #2C3A52;
+    box-shadow: 0 40px 80px rgba(0, 0, 0, .45), inset 0 0 0 1px rgba(255, 255, 255, .03);
+  }
+  .phone::before {
+    content: ""; position: absolute; top: 18px; left: 50%; transform: translateX(-50%);
+    width: 104px; height: 24px; border-radius: 99px; background: #05070B; z-index: 5;
+  }
+
+  .mini {
+    --bg: #F2F4F8; --surface: #FFFFFF; --surface-2: #F5F7FA;
+    --ink: #141A24; --muted: #5D6B80; --line: #E1E6EE;
+    --blue: #2B5CE6; --blue-soft: #E9EEFF;
+    --ok: #157A43; --ok-soft: #E4F5EA; --warn: #8A5A00; --warn-soft: #FDF1D8;
+    --danger: #B42318; --danger-soft: #FCE8E6;
+    height: 100%; border-radius: 36px; overflow: hidden; position: relative;
+    display: flex; flex-direction: column;
+    background: var(--bg); color: var(--ink);
+    color-scheme: light;
+  }
+  .mini[data-theme="dark"] {
+    --bg: #0D1016; --surface: #161B23; --surface-2: #1D232C;
+    --ink: #E9EDF3; --muted: #97A2B3; --line: #29313C;
+    --blue: #7FA4FF; --blue-soft: #1A2540;
+    --ok: #6FD69A; --ok-soft: #16301F; --warn: #F0B35E; --warn-soft: #332714;
+    --danger: #FF8F86; --danger-soft: #3A1E1D;
+    color-scheme: dark;
+  }
+  .mini-top {
+    display: flex; align-items: center; justify-content: space-between; gap: 10px;
+    padding: 34px 16px 8px; border-bottom: 1px solid var(--line);
+    background: color-mix(in srgb, var(--bg) 88%, transparent);
+  }
+  .mini-brand { font-weight: 720; font-size: 15px; }
+  .mini-who { color: var(--muted); font-size: 11.5px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .mini-view { flex: 1; overflow-y: auto; padding: 14px 16px 86px; scrollbar-width: thin; }
+  .mini-view::-webkit-scrollbar { width: 0; }
+
+  .h1 { font-size: 24px; line-height: 1.15; font-weight: 730; letter-spacing: -.02em; }
+  .sub { color: var(--muted); font-size: 12.5px; margin-top: 3px; }
+  .page-head { display: flex; align-items: flex-start; gap: 9px; margin-bottom: 14px; }
+  .back {
+    flex: none; width: 34px; height: 34px; margin-left: -4px;
+    display: grid; place-items: center; border-radius: 50%;
+    border: 1px solid var(--line); background: var(--surface); color: var(--ink);
+    font-size: 18px; line-height: 1;
+  }
+
+  .card { background: var(--surface); border: 1px solid var(--line); border-radius: 15px; padding: 14px; margin-bottom: 10px; }
+  .card h2 { font-size: 15px; font-weight: 700; margin-bottom: 8px; }
+  .card h3 { font-size: 12px; font-weight: 700; color: var(--muted); margin: 13px 0 5px; }
+  .card h3:first-child { margin-top: 0; }
+  .hint { color: var(--muted); font-size: 12px; line-height: 1.45; }
+  .row { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+  .section-title { font-size: 11px; font-weight: 700; letter-spacing: .06em; text-transform: uppercase; color: var(--muted); margin: 16px 2px 8px; }
+
+  .report-state { display: flex; align-items: center; gap: 7px; font-size: 17px; font-weight: 720; }
+  .report-state.ok { color: var(--ok); }
+  .report-state.warn { color: var(--warn); }
+  .btn {
+    display: inline-flex; align-items: center; justify-content: center; gap: 7px;
+    min-height: 42px; padding: 0 15px; border-radius: 11px; border: 0;
+    background: var(--blue); color: #fff; font-weight: 650; font-size: 14px;
+  }
+  .btn.block { width: 100%; }
+  .btn.ghost { background: var(--surface); border: 1px solid var(--line); color: var(--ink); }
+  .btn.row-btn { margin-top: 10px; }
+
+  .stats { display: grid; grid-template-columns: repeat(3, 1fr); gap: 7px; margin-bottom: 10px; }
+  .stat { background: var(--surface-2); border-radius: 11px; padding: 9px 11px; }
+  .stat b { display: block; font-size: 20px; line-height: 1.1; }
+  .stat span { display: block; color: var(--muted); font-size: 10.5px; margin-top: 2px; white-space: nowrap; }
+
+  .chip { display: inline-flex; align-items: center; gap: 5px; padding: 3px 8px; border-radius: 99px; font-size: 11px; font-weight: 650; white-space: nowrap; }
+  .chip::before { content: ""; width: 5px; height: 5px; border-radius: 50%; background: currentColor; }
+  .chip.s0 { color: var(--ok); background: var(--ok-soft); }
+  .chip.s1 { color: var(--warn); background: var(--warn-soft); }
+  .chip.s2 { color: var(--danger); background: var(--danger-soft); }
+
+  .item {
+    display: grid; gap: 6px; width: 100%; text-align: left;
+    padding: 12px; margin-bottom: 8px; border: 1px solid var(--line);
+    border-radius: 13px; background: var(--surface); color: var(--ink);
+  }
+  .item-top { display: flex; justify-content: space-between; gap: 8px; align-items: flex-start; }
+  .item-title { font-size: 14.5px; font-weight: 650; line-height: 1.3; }
+  .item-meta { display: flex; flex-wrap: wrap; gap: 3px 9px; color: var(--muted); font-size: 11.5px; }
+  .item-meta span + span::before { content: "·"; margin-right: 9px; color: var(--line); }
+  .overdue { color: var(--danger); }
+  .list-row {
+    display: flex; align-items: center; gap: 10px; width: 100%;
+    padding: 11px 12px; margin-bottom: 7px;
+    border: 1px solid var(--line); border-radius: 11px;
+    background: var(--surface); color: var(--ink); text-align: left; font-weight: 600; font-size: 13.5px;
+  }
+  .list-row .chev { margin-left: auto; color: var(--muted); }
+  .list-row .count { color: var(--muted); font-size: 12px; }
+
+  .bar { height: 7px; border-radius: 99px; background: var(--surface-2); overflow: hidden; }
+  .bar i { display: block; height: 100%; background: var(--blue); }
+  .bar.ok i { background: var(--ok); }
+
+  .field { display: grid; gap: 5px; margin-bottom: 10px; }
+  .field > span { font-size: 12px; font-weight: 600; color: var(--muted); }
+  input, textarea, select {
+    width: 100%; min-height: 40px; padding: 9px 11px;
+    border: 1px solid var(--line); border-radius: 9px;
+    background: var(--surface); color: var(--ink); font: inherit;
+  }
+  textarea { resize: vertical; }
+  .note-input { min-height: 40px; margin-bottom: 7px; }
+  .draft-status { min-height: 16px; margin: 1px 0 7px; }
+
+  .chips { display: flex; flex-wrap: wrap; gap: 6px; margin: 0 0 10px; }
+  .meta-line { display: flex; flex-wrap: wrap; gap: 3px 9px; color: var(--muted); font-size: 12px; margin-bottom: 10px; }
+  .meta-line span + span::before { content: "·"; margin-right: 9px; color: var(--line); }
+  .link { background: none; border: 0; padding: 0; color: var(--blue); font-weight: 600; }
+
+  .steps { display: grid; grid-template-columns: repeat(4, 1fr); gap: 5px; margin: 2px 0 10px; }
+  .step { display: grid; gap: 4px; font-size: 9.5px; color: var(--muted); }
+  .step i { height: 3px; border-radius: 99px; background: var(--line); }
+  .step.done i, .step.cur i { background: var(--blue); }
+  .step.cur { color: var(--ink); font-weight: 650; }
+  .kv { display: flex; justify-content: space-between; gap: 10px; font-size: 13px; padding: 3px 0; }
+
+  .comment { padding: 8px 0; border-top: 1px solid var(--line); }
+  .comment:first-of-type { border-top: 0; }
+  .comment-head { font-size: 11px; color: var(--muted); margin-bottom: 2px; }
+  .comment-text { font-size: 13px; white-space: pre-wrap; }
+  .comment-input { min-height: 52px; margin-top: 8px; }
+
+  .notes-read ol { margin: 2px 0 8px; padding-left: 18px; }
+  .notes-read li { font-size: 12.5px; margin: 2px 0; }
+  details.notes summary { cursor: pointer; }
+  .dept .chips { margin: 8px 0 4px; }
+  .dept-stats { display: flex; gap: 12px; color: var(--muted); font-size: 11.5px; }
+
+  .mini-tabbar {
+    position: absolute; left: 0; right: 0; bottom: 0; z-index: 6;
+    display: grid; grid-template-columns: repeat(4, 1fr);
+    padding: 6px 8px 9px;
+    background: color-mix(in srgb, var(--surface) 94%, transparent);
+    border-top: 1px solid var(--line);
+    backdrop-filter: blur(12px);
+  }
+  .tab {
+    display: grid; justify-items: center; gap: 2px;
+    border: 0; background: none; color: var(--muted);
+    font-size: 9.5px; font-weight: 600; padding: 5px 0;
+  }
+  .tab[aria-current="page"] { color: var(--blue); }
+  .tab svg { width: 20px; height: 20px; }
+
+  .mini-toast {
+    position: absolute; left: 50%; bottom: 76px; z-index: 9;
+    transform: translate(-50%, 10px); opacity: 0; pointer-events: none;
+    max-width: calc(100% - 32px); padding: 9px 13px; border-radius: 10px;
+    background: var(--ink); color: var(--bg); font-size: 12.5px; font-weight: 550;
+    transition: .2s; text-align: center;
+  }
+  .mini-toast.show { opacity: 1; transform: translate(-50%, 0); }
+  .mini-toast.error { background: var(--danger); color: #fff; }
+
+  .desc {
+    position: sticky; top: 86px;
+    background: var(--page-soft); border: 1px solid var(--page-line);
+    border-radius: 18px; padding: 20px;
+  }
+  .desc .tag { display: inline-block; padding: 3px 9px; border-radius: 99px; background: #1D2A40; color: var(--accent); font-size: 11px; font-weight: 650; letter-spacing: .03em; text-transform: uppercase; }
+  .desc h2 { font-size: 21px; line-height: 1.25; margin: 10px 0 8px; letter-spacing: -.01em; }
+  .desc .goal { color: var(--page-muted); font-size: 13.5px; line-height: 1.55; }
+  .desc h3 { font-size: 11px; letter-spacing: .07em; text-transform: uppercase; color: #6F7E95; margin: 18px 0 7px; }
+  .desc ul { margin: 0; padding-left: 17px; color: #C6D1E1; font-size: 13.5px; line-height: 1.55; }
+  .desc li { margin: 4px 0; }
+  .desc .try { margin-top: 16px; padding: 12px 14px; border-radius: 12px; background: #1A2435; border: 1px solid #26344A; color: #CFDAEA; font-size: 13px; line-height: 1.5; }
+  .desc .try b { color: #fff; }
+
+  .demo-note { max-width: 1360px; margin: 0 auto; padding: 0 24px 36px; color: #6F7E95; font-size: 12px; }
+
+  @media (max-width: 1120px) {
+    .demo-grid { grid-template-columns: 1fr; justify-items: center; }
+    .scenarios { position: static; width: min(100%, 470px); display: block; padding-bottom: 4px; }
+    #scenarioList { display: flex; gap: 6px; overflow-x: auto; padding-bottom: 4px; }
+    .scenarios h2, .scenarios .hint { display: none; }
+    .scenario { width: auto; flex: none; margin: 0; }
+    .phone { position: static; }
+    .desc { position: static; width: min(100%, 680px); }
+  }
+  @media (max-width: 470px) {
+    .demo-top { padding: 12px 14px; }
+    .demo-grid { padding: 16px 12px 32px; gap: 16px; }
+    .phone { width: 100%; max-width: 390px; height: 760px; border-radius: 34px; }
+    .phone::before { display: none; }
+    .mini { border-radius: 26px; }
+    .mini-top { padding-top: 14px; }
+  }
+</style>
+</head>
+<body>
+
+<header class="demo-top">
+  <div class="demo-brand">
+    <b>Пульс недели</b>
+    <span>кликабельный прототип · демо-данные</span>
+  </div>
+  <div class="role-switch" role="group" aria-label="Роль">
+    <button data-role="manager" aria-pressed="true">Руководитель</button>
+    <button data-role="ceo" aria-pressed="false">CEO</button>
+  </div>
+  <button class="reset" data-act="reset">Сбросить демо</button>
+</header>
+
+<main class="demo-grid">
+  <aside class="scenarios" aria-label="Сценарии">
+    <h2>Сценарии</h2>
+    <div id="scenarioList"></div>
+    <p class="hint">Переключайте роль сверху. Внутри телефона всё кликабельно: вкладки, карточки, комментарии, календарь.</p>
+  </aside>
+
+  <section class="phone-wrap" aria-label="Прототип приложения">
+    <div class="phone">
+      <div class="mini" id="mini" data-theme="light">
+        <div class="mini-top">
+          <div class="mini-brand">Пульс недели</div>
+          <div class="mini-who" id="miniWho"></div>
+        </div>
+        <div class="mini-view" id="miniView"></div>
+        <nav class="mini-tabbar" id="miniTabs" aria-label="Разделы"></nav>
+        <div class="mini-toast" id="miniToast" role="status" aria-live="polite"></div>
+      </div>
+    </div>
+  </section>
+
+  <aside class="desc" id="desc" aria-live="polite"></aside>
+</main>
+
+<p class="demo-note">Прототип показывает сценарии и состояния реального Mini App. Данные и отправка сообщений демонстрационные: сеть, Telegram и сервер не используются.</p>
+
+<script>
+(() => {
+  const WEEK = "7–13 декабря";
+  const DEMO = {
+    manager: { name: "Мария", department: "Розница" },
+    ceo: { name: "Сергей" },
+    items: [
+      {
+        id: "p1", kind: "pilot", title: "Запуск экспресс-доставки", status: "Под риском",
+        due: "12 дек", dept: "Розница", stage: "Проверка",
+        goal: "Запустить доставку за 2 часа в 5 городах",
+        criteria: ["Партнёр подключён", "Слоты в приложении", "NPS ≥ 60"],
+        metric: { name: "Заказы", actual: 120, target: 200 },
+        tasks: ["t1"], comments: [
+          { author: "Сергей", at: "сегодня, 10:12", text: "Уточните, пожалуйста, срок с перевозчиком." },
+        ],
+      },
+      {
+        id: "p2", kind: "pilot", title: "Найм 5 продавцов", status: "По плану",
+        due: "20 дек", dept: "Малый бизнес", stage: "Подготовка",
+        goal: "Закрыть 5 вакансий", criteria: ["Офферы подписаны", "Выход на работу"],
+        metric: { name: "Офферы", actual: 2, target: 5 },
+        tasks: ["t4"], comments: [],
+      },
+      {
+        id: "t1", kind: "task", title: "Подготовить договор с перевозчиком", status: "Под риском",
+        due: "9 дек", dept: "Розница", pilotId: "p1", note: "Блокирует запуск", comments: [],
+      },
+      {
+        id: "t2", kind: "task", title: "Согласовать бюджет пилота", status: "По плану",
+        due: "10 дек", dept: "Розница", comments: [],
+      },
+      {
+        id: "t3", kind: "task", title: "Подготовить регламент", status: "Заблокирован",
+        due: "5 дек", dept: "Розница", note: "Нет юриста — риск срыва запуска", overdue: true, comments: [],
+      },
+      {
+        id: "t4", kind: "task", title: "Онбординг новых продавцов", status: "По плану",
+        due: "15 дек", dept: "Малый бизнес", pilotId: "p2", comments: [],
+      },
+      {
+        id: "o1", kind: "order", title: "Показать план пилота к пятнице", status: "По плану",
+        due: "11 дек", dept: "Розница", note: "Поручение CEO", comments: [],
+      },
+      {
+        id: "o2", kind: "order", title: "Согласовать бюджет отчётности", status: "Под риском",
+        due: "13 дек", dept: "Малый бизнес", note: "Ждём финансовый блок", comments: [],
+      },
+    ],
+    departments: [
+      { name: "Розница", pilots: 1, risk: 1, blocked: 0, overdue: 1, tasks: 3, managers: 1, submitted: 1 },
+      { name: "Малый бизнес", pilots: 1, risk: 0, blocked: 0, overdue: 0, tasks: 1, managers: 1, submitted: 0 },
+      { name: "Опт", pilots: 0, risk: 0, blocked: 0, overdue: 0, tasks: 0, managers: 0, submitted: 0 },
+    ],
+    draft: {
+      done: ["Закрыли пилот экспресс-доставки", "Согласовали бюджет", "Наняли двух продавцов"],
+      next: ["Запустить доставку в 5 городах", "Проверить SLA перевозчика", "Подготовить отчёт CEO"],
+    },
+  };
+
+  const SCENARIOS = [
+    { screen: "home", label: "Неделя", role: "manager" },
+    { screen: "pilots", label: "Пилоты" },
+    { screen: "pilots", label: "Карточка пилота", open: "p1" },
+    { screen: "tasks", label: "Задачи" },
+    { screen: "dashboard", label: "Дашборд CEO", role: "ceo" },
+    { screen: "more", label: "Ещё" },
+  ];
+
+  const DESC = {
+    home_manager: {
+      tag: "Ритуал недели",
+      title: "«Моя неделя» — 3+3 за две минуты",
+      goal: "Главный экран руководителя: зафиксировать три результата за прошедшую неделю и три задачи на следующую, не собирая отчёт в чатах.",
+      points: [
+        "Форма 3+3 с обязательными шестью пунктами и автодобавлением черновика.",
+        "Статус отчёта и срок сдачи видны сразу; кнопка «Сдать отчёт» фиксирует неделю.",
+        "Ниже — просрочки, блокировки и задачи недели; отдельная строка ведёт к поручениям.",
+      ],
+      try: "<b>Попробуйте:</b> измените любой пункт — появится «Черновик сохранён», затем нажмите «Сдать отчёт» и посмотрите режим чтения.",
+    },
+    home_ceo: {
+      tag: "Пульс руководителя",
+      title: "«Пульс» — состояние портфеля",
+      goal: "CEO видит не список задач, а состояние: сколько пилотов в работе, что заблокировано, кто сдал отчёт.",
+      points: [
+        "Три счётчика: активные пилоты, риск/блокировки, просроченные задачи.",
+        "Прогресс отчётности и список не сдавших; отчёты 3+3 раскрываются по руководителям.",
+        "«Требует внимания» — пилоты под риском и просроченные записи.",
+      ],
+      try: "<b>Попробуйте:</b> раскройте «Отчёты 3+3» и откройте пилот из блока «Требует внимания».",
+    },
+    pilots: {
+      tag: "Реестр",
+      title: "Пилоты — от цели до задач",
+      goal: "Все инициативы сгруппированы по срокам; на карточке видно статус, этап и количество привязанных задач.",
+      points: [
+        "Статусы «По плану / Под риском / Заблокирован» — цветными метками.",
+        "Счётчик задач на пилот показывает, чем инициатива наполнена.",
+        "Карточка открывает детали с целью, критериями, показателем и комментариями.",
+      ],
+      try: "<b>Попробуйте:</b> откройте «Запуск экспресс-доставки».",
+    },
+    item_pilot: {
+      tag: "Карточка",
+      title: "Пилот: контекст, задачи, обсуждение",
+      goal: "Один экран отвечает на вопросы «зачем», «на каком этапе», «что внутри» и «о чём договорились».",
+      points: [
+        "Этап из четырёх шагов и один измеримый показатель с прогрессом.",
+        "Цель, критерии успешности и задачи, привязанные к пилоту.",
+        "Комментарии с автором и временем; руководитель и CEO могут обсуждать запись здесь же.",
+        "Кнопка «Добавить в календарь» выгружает срок в .ics.",
+      ],
+      try: "<b>Попробуйте:</b> добавьте комментарий и нажмите «Добавить в календарь».",
+    },
+    tasks: {
+      tag: "Список",
+      title: "Задачи — с привязкой к пилотам",
+      goal: "Задачи не живут отдельно: каждая может быть привязана к пилоту, а сроки и статусы видны в списке.",
+      points: [
+        "Срок, подразделение и пилот — в мета-строке.",
+        "Просроченные и заблокированные выделены красным.",
+        "Из задачи можно перейти к её пилоту и обратно.",
+      ],
+      try: "<b>Попробуйте:</b> откройте «Подготовить договор с перевозчиком» и перейдите к пилоту.",
+    },
+    item_task: {
+      tag: "Карточка",
+      title: "Задача: план, факт и связь с пилотом",
+      goal: "Карточка показывает, частью какой инициативы является задача, что по ней происходит и о чём договорились в комментариях.",
+      points: [
+        "Ссылка на пилот ведёт в его карточку.",
+        "Комментарии — вместо обсуждения в чате.",
+        "Обновление и календарь — рядом с контекстом.",
+      ],
+      try: "<b>Попробуйте:</b> откройте пилот по ссылке и вернитесь назад.",
+    },
+    item_order: {
+      tag: "Поручение",
+      title: "Поручение CEO — тот же контекст",
+      goal: "Поручения отличаются типом, но живут в общей логике: срок, статус, комментарии, история.",
+      points: [
+        "Владелец — руководитель, автор — CEO.",
+        "Срок и риск видны сразу.",
+        "Комментарии позволяют уточнить формулировку без переписки в чате.",
+      ],
+      try: "<b>Попробуйте:</b> добавьте комментарий к поручению.",
+    },
+    dashboard: {
+      tag: "CEO",
+      title: "Дашборд по отделам",
+      goal: "Сравнить подразделения по риску, просрочке и дисциплине отчётности — без выгрузок и ручной сборки.",
+      points: [
+        "Верхние счётчики: активные пилоты, в риске, просрочено.",
+        "Карточка отдела: блокировки, риск, просрочка, число задач и сдача отчётов.",
+        "Пустой отдел не выпадает из картины: видно, что там нет активности.",
+      ],
+      try: "<b>Попробуйте:</b> вернитесь в «Ещё» и откройте раздел через список.",
+    },
+    more: {
+      tag: "Навигация",
+      title: "«Ещё» — вторичные действия",
+      goal: "Редкие, но важные действия не засоряют главный экран: дашборд, поручения, архив, экспорт, календарь и тема.",
+      points: [
+        "Дашборд доступен CEO и администратору.",
+        "Экспорт в Excel и календарь — в один клик.",
+        "Тема следует системной или выбирается вручную.",
+      ],
+      try: "<b>Попробуйте:</b> переключите тему и нажмите «Календарь».",
+    },
+    orders: {
+      tag: "Список",
+      title: "Поручения CEO",
+      goal: "Отдельный список того, что CEO поручил руководителям, с теми же сроками и статусами.",
+      points: [
+        "Видны срок, подразделение и статус.",
+        "Открываются в общую карточку с комментариями.",
+      ],
+      try: "<b>Попробуйте:</b> откройте поручение.",
+    },
+  };
+
+  const state = {
+    role: "manager",
+    screen: "home",
+    selected: null,
+    history: [],
+    submitted: false,
+    report: null,
+    theme: "light",
+    items: JSON.parse(JSON.stringify(DEMO.items)),
+    draft: JSON.parse(JSON.stringify(DEMO.draft)),
+  };
+
+  const miniView = document.getElementById("miniView");
+  const miniTabs = document.getElementById("miniTabs");
+  const miniWho = document.getElementById("miniWho");
+  const mini = document.getElementById("mini");
+  const toastEl = document.getElementById("miniToast");
+  let toastTimer;
+
+  const esc = (value) => String(value).replace(/[&<>"']/g, (ch) => ({
+    "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;",
+  }[ch]));
+  const byId = (id) => state.items.find((item) => item.id === id);
+  const statusIndex = (status) => ["По плану", "Под риском", "Заблокирован", "Завершён"].indexOf(status);
+  const chip = (status) => `<span class="chip s${statusIndex(status)}">${esc(status)}</span>`;
+  const pilotTasks = (pilotId) => state.items.filter((item) => item.kind === "task" && item.pilotId === pilotId);
+
+  function toast(message, kind = "ok") {
+    toastEl.textContent = message;
+    toastEl.className = "mini-toast show" + (kind === "error" ? " error" : "");
+    clearTimeout(toastTimer);
+    toastTimer = setTimeout(() => { toastEl.className = "mini-toast"; }, 2400);
+  }
+
+  function pageHead(title, sub, back) {
+    return `<div class="page-head">
+      ${back ? `<button class="back" data-act="back" aria-label="Назад">‹</button>` : ""}
+      <div><h1 class="h1">${esc(title)}</h1>${sub ? `<p class="sub">${sub}</p>` : ""}</div>
+    </div>`;
+  }
+
+  function itemMeta(item) {
+    const parts = [item.due];
+    if (item.dept) parts.push(item.dept);
+    const pilot = item.pilotId ? byId(item.pilotId) : null;
+    if (pilot) parts.push(pilot.title);
+    if (item.kind === "pilot") {
+      const count = pilotTasks(item.id).length;
+      if (count) parts.push(count + " " + (count === 1 ? "задача" : "задачи"));
+    }
+    return parts.map((part) => `<span class="${item.overdue ? "overdue" : ""}">${esc(part)}</span>`).join("");
+  }
+
+  function itemCard(item) {
+    return `<button class="item" data-act="open" data-id="${item.id}">
+      <div class="item-top"><div class="item-title">${esc(item.title)}</div>${chip(item.status)}</div>
+      <div class="item-meta">${itemMeta(item)}</div>
+    </button>`;
+  }
+
+  function stats(rows) {
+    return `<div class="stats">${rows.map(([value, label]) =>
+      `<div class="stat"><b>${value}</b><span>${esc(label)}</span></div>`).join("")}</div>`;
+  }
+
+  function notesRead(notes) {
+    return `<div class="notes-read">
+      <h3>Результаты за прошлую неделю</h3><ol>${notes.done.map((v) => `<li>${esc(v)}</li>`).join("")}</ol>
+      <h3>Задачи на следующую неделю</h3><ol>${notes.next.map((v) => `<li>${esc(v)}</li>`).join("")}</ol>
+    </div>`;
+  }
+
+  function homeManager() {
+    const done = state.report ? state.report.done : state.draft.done;
+    const next = state.report ? state.report.next : state.draft.next;
+    const form = `<h3>Результаты за прошлую неделю</h3>
+      ${done.map((value, i) => `<textarea class="note-input" maxlength="300" placeholder="Результат ${i + 1}" aria-label="Результат ${i + 1}">${esc(value)}</textarea>`).join("")}
+      <h3>Задачи на следующую неделю</h3>
+      ${next.map((value, i) => `<textarea class="note-input" maxlength="300" placeholder="Задача ${i + 1}" aria-label="Задача ${i + 1}">${esc(value)}</textarea>`).join("")}
+      <p class="hint draft-status" id="draftStatus">Черновик восстановлен</p>
+      <button class="btn block" data-act="submit">Сдать отчёт</button>
+      <p class="hint" style="margin-top:8px">Если изменений нет, отчёт всё равно нужно сдать — это подтверждение, что неделя проверена.</p>`;
+    const read = `${state.report ? `<p class="hint" style="margin:2px 0 8px">Сдан ${esc(state.report.at)}</p>${notesRead(state.report)}` : `<p class="hint">Отчёт пока не сдан.</p>`}`;
+    return `${pageHead("Моя неделя", "Неделя " + WEEK)}
+      <section class="card">
+        <div class="report-state ${state.submitted ? "ok" : "warn"}">${state.submitted ? "✓" : "•"} ${state.submitted ? "Отчёт сдан" : "Отчёт не сдан"}</div>
+        <p class="sub" style="margin:4px 0 8px">Срок: 12 декабря</p>
+        ${state.submitted ? read : form}
+      </section>
+      ${stats([[1, "просрочено"], [2, "на неделе"], [1, "заблокировано"]])}
+      <h2 class="section-title">Требует внимания</h2>
+      ${itemCard(byId("t3"))}${itemCard(byId("p1"))}
+      <button class="list-row" data-act="orders">📄 Поручения <span class="count">2</span><span class="chev">›</span></button>`;
+  }
+
+  function homeCeo() {
+    return `${pageHead("Пульс", "Неделя " + WEEK)}
+      ${stats([[2, "пилотов"], [1, "в риске"], [1, "просрочено"]])}
+      <section class="card">
+        <div class="row"><h2 style="margin:0">Отчётность недели</h2><span class="hint">1 из 2</span></div>
+        <div class="bar" style="margin:8px 0 6px"><i style="width:50%"></i></div>
+        <p class="hint">Не сдали: Олег</p>
+        <details class="notes" style="margin-top:8px">
+          <summary style="cursor:pointer;font-weight:600;font-size:13px">Отчёты 3+3 · 1</summary>
+          <div style="margin-top:8px">
+            <b style="font-size:13px">Мария · Розница</b>
+            ${notesRead(state.submitted && state.report ? state.report : DEMO.draft)}
+          </div>
+        </details>
+      </section>
+      <h2 class="section-title">Требует внимания</h2>
+      ${itemCard(byId("p1"))}
+      <button class="list-row" data-act="dashboard">📊 Дашборд по отделам <span class="chev">›</span></button>`;
+  }
+
+  function pilotsScreen() {
+    return `${pageHead("Пилоты", "2 активных · 0 завершено")}
+      ${itemCard(byId("p1"))}${itemCard(byId("p2"))}`;
+  }
+
+  function tasksScreen() {
+    return `${pageHead("Задачи", "3 активных · 1 просрочена")}
+      ${itemCard(byId("t3"))}${itemCard(byId("t1"))}${itemCard(byId("t2"))}${itemCard(byId("t4"))}`;
+  }
+
+  function ordersScreen() {
+    return `${pageHead("Поручения", "2 активных")}${itemCard(byId("o1"))}${itemCard(byId("o2"))}`;
+  }
+
+  function itemScreen() {
+    const item = byId(state.selected);
+    if (!item) return pilotsScreen();
+    const back = item.kind === "pilot" ? pilotsScreen : null;
+    let body = "";
+    if (item.kind === "pilot") {
+      const stageIndex = ["Подготовка", "Проверка", "Подведение итогов", "Завершён"].indexOf(item.stage);
+      const stages = ["Подготовка", "Проверка", "Итоги", "Завершён"];
+      body += `<div class="steps">${stages.map((label, index) =>
+        `<div class="step ${index < stageIndex ? "done" : index === stageIndex ? "cur" : ""}"><i></i><span>${label}</span></div>`).join("")}</div>`;
+      body += `<section class="card"><h3>Цель пилота</h3><p style="font-size:14px">${esc(item.goal)}</p></section>`;
+      body += `<section class="card"><h3>Критерии успешности</h3><ul>${item.criteria.map((c) => `<li>${esc(c)}</li>`).join("")}</ul></section>`;
+      body += `<section class="card"><h3>Показатель</h3><div class="kv"><span>${esc(item.metric.name)}</span><b>${item.metric.actual} из ${item.metric.target}</b></div>
+        <div class="bar" style="margin-top:6px"><i style="width:${Math.round(item.metric.actual / item.metric.target * 100)}%"></i></div></section>`;
+      const tasks = pilotTasks(item.id);
+      if (tasks.length) {
+        body += `<h2 class="section-title">Задачи пилота · ${tasks.length}</h2>${tasks.map(itemCard).join("")}`;
+      }
+    }
+    if (item.note) body += `<section class="card"><h3>Комментарий</h3><p style="font-size:13.5px">${esc(item.note)}</p></section>`;
+    if (item.kind !== "pilot") {
+      body += `<section class="card"><h3>История обновлений · 1</h3><p class="hint">Сегодня · ${esc(item.status)}</p></section>`;
+    }
+    body += `<section class="card"><h2 style="margin-bottom:6px">Комментарии · ${item.comments.length}</h2>
+      ${item.comments.map((c) => `<div class="comment"><div class="comment-head">${esc(c.author)} · ${esc(c.at)}</div><div class="comment-text">${esc(c.text)}</div></div>`).join("") || `<p class="hint">Пока нет комментариев.</p>`}
+      <textarea class="comment-input" id="commentInput" maxlength="500" placeholder="Комментарий к записи"></textarea>
+      <button class="btn ghost" data-act="comment">Отправить</button>
+    </section>`;
+    return `${pageHead(item.title, null, true)}
+      <div class="chips">${chip(item.status)}</div>
+      <div class="meta-line"><span>${item.kind === "pilot" ? "Пилот" : item.kind === "task" ? "Задача" : "Поручение"}</span><span>${esc(item.dept)}</span><span>Срок: ${esc(item.due)}</span></div>
+      ${body}
+      <div style="display:grid;gap:8px">
+        ${item.pilotId ? `<button class="btn ghost" data-act="open" data-id="${item.pilotId}">Пилот: ${esc(byId(item.pilotId).title)}</button>` : ""}
+        <button class="btn" data-act="calendar">Добавить в календарь</button>
+      </div>`;
+  }
+
+  function dashboardScreen() {
+    const total = DEMO.departments.reduce((acc, dep) => ({
+      pilots: acc.pilots + dep.pilots,
+      attention: acc.attention + dep.risk + dep.blocked,
+      overdue: acc.overdue + dep.overdue,
+      submitted: acc.submitted + dep.submitted,
+      managers: acc.managers + dep.managers,
+    }), { pilots: 0, attention: 0, overdue: 0, submitted: 0, managers: 0 });
+    return `${pageHead("Дашборд", "Неделя " + WEEK, true)}
+      ${stats([[total.pilots, "пилотов"], [total.attention, "в риске"], [total.overdue, "просрочено"]])}
+      <section class="card">
+        <h2>Отчётность</h2>
+        <p class="hint">Сдали ${total.submitted} из ${total.managers} руководителей</p>
+        <div class="bar" style="margin-top:6px"><i style="width:${Math.round(total.submitted / total.managers * 100)}%"></i></div>
+      </section>
+      <h2 class="section-title">По отделам</h2>
+      ${DEMO.departments.map((dep) => `<section class="card dept">
+        <div class="row"><h2 style="margin:0">${esc(dep.name)}</h2><span class="hint">${dep.submitted} из ${dep.managers} отчётов</span></div>
+        <div class="chips">
+          ${dep.risk ? `<span class="chip s1">Под риском ${dep.risk}</span>` : ""}
+          ${dep.overdue ? `<span class="chip s2">Просрочено ${dep.overdue}</span>` : ""}
+          ${!dep.risk && !dep.overdue ? `<span class="chip s0">Без рисков</span>` : ""}
+        </div>
+        <div class="dept-stats"><span>Пилоты: ${dep.pilots}</span><span>Задачи: ${dep.tasks}</span></div>
+      </section>`).join("")}`;
+  }
+
+  function moreScreen() {
+    return `${pageHead("Ещё")}
+      ${state.role === "ceo" ? `<button class="list-row" data-act="dashboard">📊 Дашборд <span class="chev">›</span></button>` : ""}
+      <button class="list-row" data-act="orders">📄 Поручения <span class="count">2</span><span class="chev">›</span></button>
+      <button class="list-row" data-act="soon">🗄 Архив <span class="chev">›</span></button>
+      <button class="list-row" data-act="soon">👥 Пользователи <span class="chev">›</span></button>
+      <button class="list-row" data-act="soon">⬇️ Экспорт <span class="chev">›</span></button>
+      <button class="list-row" data-act="calendar">📅 Календарь <span class="chev">›</span></button>
+      <section class="card" style="margin-top:14px">
+        <h2>Оформление</h2>
+        <label class="field"><span>Тема</span>
+          <select id="themeSelect"><option value="light"${state.theme === "light" ? " selected" : ""}>Светлая</option><option value="dark"${state.theme === "dark" ? " selected" : ""}>Тёмная</option></select>
+        </label>
+      </section>`;
+  }
+
+  function screenHTML() {
+    if (state.screen === "home") return state.role === "ceo" ? homeCeo() : homeManager();
+    if (state.screen === "pilots") return pilotsScreen();
+    if (state.screen === "tasks") return tasksScreen();
+    if (state.screen === "orders") return ordersScreen();
+    if (state.screen === "item") return itemScreen();
+    if (state.screen === "dashboard") return dashboardScreen();
+    return moreScreen();
+  }
+
+  function tabForScreen() {
+    if (state.screen === "home") return "home";
+    if (state.screen === "pilots" || (state.screen === "item" && byId(state.selected)?.kind === "pilot")) return "pilots";
+    if (state.screen === "tasks" || (state.screen === "item" && byId(state.selected)?.kind === "task")) return "tasks";
+    return "more";
+  }
+
+  const TABS = [["home", "Неделя"], ["pilots", "Пилоты"], ["tasks", "Задачи"], ["more", "Ещё"]];
+  const ICONS = {
+    home: '<path d="M3 11.2 12 4l9 7.2"/><path d="M5.5 10.4V20h13v-9.6"/>',
+    pilots: '<circle cx="12" cy="12" r="8"/><circle cx="12" cy="12" r="4"/><circle cx="12" cy="12" r=".8"/>',
+    tasks: '<rect x="4" y="4" width="16" height="16" rx="4"/><path d="m8.5 12.5 2.5 2.5 5-5.5"/>',
+    more: '<circle cx="5" cy="12" r="1.6"/><circle cx="12" cy="12" r="1.6"/><circle cx="19" cy="12" r="1.6"/>',
+  };
+
+  function render() {
+    mini.dataset.theme = state.theme;
+    miniWho.textContent = (state.role === "ceo" ? "CEO" : "Начальник отдела") + " · " + (state.role === "ceo" ? DEMO.ceo.name : DEMO.manager.name);
+    miniView.innerHTML = screenHTML();
+    miniView.scrollTop = 0;
+    const active = tabForScreen();
+    miniTabs.innerHTML = TABS.map(([key, label]) =>
+      `<button class="tab" data-act="tab" data-tab="${key}" ${key === active ? 'aria-current="page"' : ""}>
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">${ICONS[key]}</svg>
+        <span>${label}</span>
+      </button>`).join("");
+    renderScenarioList();
+    renderDesc();
+  }
+
+  function descKey() {
+    if (state.screen === "home") return state.role === "ceo" ? "home_ceo" : "home_manager";
+    if (state.screen === "item") {
+      const kind = byId(state.selected)?.kind || "pilot";
+      return "item_" + kind;
+    }
+    return state.screen;
+  }
+
+  function renderDesc() {
+    const data = DESC[descKey()] || DESC.home_manager;
+    document.getElementById("desc").innerHTML = `
+      <span class="tag">${esc(data.tag)}</span>
+      <h2>${esc(data.title)}</h2>
+      <p class="goal">${esc(data.goal)}</p>
+      <h3>Ключевые элементы</h3>
+      <ul>${data.points.map((point) => `<li>${esc(point)}</li>`).join("")}</ul>
+      <div class="try">${data.try}</div>`;
+  }
+
+  function scenarioActive(scenario) {
+    if (scenario.screen === "home") return state.screen === "home" && scenario.role === state.role;
+    if (scenario.open) return state.screen === "item" && state.selected === scenario.open;
+    return state.screen === scenario.screen && !state.selected && scenario.screen !== "home";
+  }
+
+  function renderScenarioList() {
+    document.getElementById("scenarioList").innerHTML = SCENARIOS.map((scenario, index) =>
+      `<button class="scenario" data-act="scenario" data-index="${index}" ${scenarioActive(scenario) ? 'aria-current="true"' : ""}>
+        <span class="n">${String(index + 1).padStart(2, "0")}</span>${esc(scenario.label)}
+      </button>`).join("");
+  }
+
+  function openScenario(index) {
+    const scenario = SCENARIOS[index];
+    state.history = [];
+    if (scenario.role) state.role = scenario.role;
+    if (scenario.screen === "dashboard" && state.role !== "ceo") state.role = "ceo";
+    state.screen = scenario.open ? "item" : scenario.screen;
+    state.selected = scenario.open || null;
+    if (state.screen === "dashboard") state.history.push({ screen: "more", selected: null });
+    render();
+  }
+
+  miniView.addEventListener("click", (event) => {
+    const target = event.target.closest("[data-act]");
+    if (!target) return;
+    const action = target.dataset.act;
+    if (action === "open") {
+      state.history.push({ screen: state.screen, selected: state.selected });
+      state.screen = "item";
+      state.selected = target.dataset.id;
+      render();
+    } else if (action === "back") {
+      const previous = state.history.pop();
+      if (previous) {
+        state.screen = previous.screen;
+        state.selected = previous.selected;
+        render();
+        return;
+      }
+      const item = byId(state.selected);
+      state.screen = item && item.kind === "pilot" ? "pilots" : item && item.kind === "task" ? "tasks" : "orders";
+      state.selected = null;
+      render();
+    } else if (action === "tab") {
+      state.history = [];
+      state.screen = target.dataset.tab;
+      state.selected = null;
+      render();
+    } else if (action === "orders") {
+      state.history = [];
+      state.screen = "orders";
+      state.selected = null;
+      render();
+    } else if (action === "dashboard") {
+      state.history.push({ screen: state.screen, selected: state.selected });
+      state.screen = "dashboard";
+      state.selected = null;
+      render();
+    } else if (action === "submit") {
+      const inputs = [...miniView.querySelectorAll(".note-input")].map((input) => input.value.trim());
+      if (inputs.length !== 6 || inputs.some((value) => !value)) {
+        toast("Заполните все 6 пунктов отчёта", "error");
+        return;
+      }
+      state.report = { done: inputs.slice(0, 3), next: inputs.slice(3), at: "8 декабря, 11:37" };
+      state.submitted = true;
+      render();
+      toast("Отчёт сдан");
+    } else if (action === "comment") {
+      const input = document.getElementById("commentInput");
+      const text = input ? input.value.trim() : "";
+      if (!text) { toast("Напишите комментарий", "error"); return; }
+      const item = byId(state.selected);
+      item.comments.push({ author: state.role === "ceo" ? DEMO.ceo.name : DEMO.manager.name, at: "только что", text });
+      render();
+      toast("Комментарий добавлен");
+    } else if (action === "calendar") {
+      toast("Календарь .ics сформирован (демо)");
+    } else if (action === "soon") {
+      toast("Раздел есть в приложении");
+    }
+  });
+
+  miniView.addEventListener("input", (event) => {
+    if (event.target.classList.contains("note-input")) {
+      const status = document.getElementById("draftStatus");
+      if (status) status.textContent = "Черновик сохранён";
+    }
+  });
+
+  miniView.addEventListener("change", (event) => {
+    if (event.target.id === "themeSelect") {
+      state.theme = event.target.value;
+      render();
+    }
+  });
+
+  miniTabs.addEventListener("click", (event) => {
+    const target = event.target.closest("[data-act]");
+    if (!target) return;
+    state.history = [];
+    state.screen = target.dataset.tab;
+    state.selected = null;
+    render();
+  });
+
+  document.getElementById("scenarioList").addEventListener("click", (event) => {
+    const target = event.target.closest("[data-index]");
+    if (target) openScenario(Number(target.dataset.index));
+  });
+
+  document.querySelector(".role-switch").addEventListener("click", (event) => {
+    const target = event.target.closest("[data-role]");
+    if (!target) return;
+    state.role = target.dataset.role;
+    document.querySelectorAll(".role-switch button").forEach((button) => {
+      button.setAttribute("aria-pressed", String(button.dataset.role === state.role));
+    });
+    state.screen = "home";
+    state.selected = null;
+    state.history = [];
+    render();
+  });
+
+  document.querySelector(".reset").addEventListener("click", () => {
+    state.role = "manager";
+    state.screen = "home";
+    state.selected = null;
+    state.history = [];
+    state.submitted = false;
+    state.report = null;
+    state.theme = "light";
+    state.items = JSON.parse(JSON.stringify(DEMO.items));
+    document.querySelectorAll(".role-switch button").forEach((button) => {
+      button.setAttribute("aria-pressed", String(button.dataset.role === "manager"));
+    });
+    render();
+  });
+
+  render();
+})();
+</script>
+</body>
+</html>
