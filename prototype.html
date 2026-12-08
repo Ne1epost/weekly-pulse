@@ -219,7 +219,7 @@
 
   .mini-tabbar {
     position: absolute; left: 0; right: 0; bottom: 0; z-index: 6;
-    display: grid; grid-template-columns: repeat(4, 1fr);
+    display: grid; grid-template-columns: repeat(5, 1fr);
     padding: 6px 8px 9px;
     background: color-mix(in srgb, var(--surface) 94%, transparent);
     border-top: 1px solid var(--line);
@@ -544,6 +544,7 @@
     { screen: "subscribe", label: "Подписка на календарь", role: "manager" },
     { screen: "more", label: "Ещё" },
     { screen: "status", label: "Мои статусы", role: "manager" },
+    { screen: "orders", label: "Поручения" },
     { screen: "bot", label: "Меню бота", role: "manager" },
   ];
 
@@ -723,7 +724,7 @@
   };
 
   const boot = new URLSearchParams(location.search).get("s");
-  if (boot && ["bot", "home", "pilots", "tasks", "subscribe", "dashboard", "status"].includes(boot)) {
+  if (boot && ["bot", "home", "pilots", "tasks", "orders", "subscribe", "dashboard", "status"].includes(boot)) {
     state.screen = boot;
     if (boot === "dashboard") state.role = "ceo";
   }
@@ -1005,7 +1006,6 @@
   function moreScreen() {
     return `${pageHead("Ещё")}
       ${state.role === "ceo" ? `<button class="list-row" data-act="dashboard">📊 Дашборд <span class="chev">›</span></button>` : ""}
-      <button class="list-row" data-act="orders">📄 Поручения <span class="count">2</span><span class="chev">›</span></button>
       <button class="list-row" data-act="soon">🗄 Архив <span class="chev">›</span></button>
       <button class="list-row" data-act="soon">👥 Пользователи <span class="chev">›</span></button>
       <button class="list-row" data-act="soon">⬇️ Экспорт <span class="chev">›</span></button>
@@ -1059,6 +1059,7 @@
           <button class="bot-link" data-act="bot-open" data-screen="report">✍️ Сдать отчёт</button>
           <button class="bot-link" data-act="bot-open" data-screen="pilots">🎯 Пилоты</button>
           <button class="bot-link" data-act="bot-open" data-screen="tasks">📌 Задачи</button>
+          <button class="bot-link" data-act="bot-open" data-screen="orders">📋 Поручения</button>
           <button class="bot-link" data-act="bot-open" data-screen="subscribe">📅 Календарь</button>
         </div>
       </div>
@@ -1085,14 +1086,16 @@
     if (state.screen === "status") return "more";
     if (state.screen === "pilots" || (state.screen === "item" && byId(state.selected)?.kind === "pilot")) return "pilots";
     if (state.screen === "tasks" || (state.screen === "item" && byId(state.selected)?.kind === "task")) return "tasks";
+    if (state.screen === "orders" || (state.screen === "item" && byId(state.selected)?.kind === "order")) return "orders";
     return "more";
   }
 
-  const TABS = [["home", "Неделя"], ["pilots", "Пилоты"], ["tasks", "Задачи"], ["more", "Ещё"]];
+  const TABS = [["home", "Неделя"], ["pilots", "Пилоты"], ["tasks", "Задачи"], ["orders", "Поручения"], ["more", "Ещё"]];
   const ICONS = {
     home: '<path d="M3 11.2 12 4l9 7.2"/><path d="M5.5 10.4V20h13v-9.6"/>',
     pilots: '<circle cx="12" cy="12" r="8"/><circle cx="12" cy="12" r="4"/><circle cx="12" cy="12" r=".8"/>',
     tasks: '<rect x="4" y="4" width="16" height="16" rx="4"/><path d="m8.5 12.5 2.5 2.5 5-5.5"/>',
+    orders: '<path d="M6 4h9l3 3v13H6z"/><path d="M9 9h6M9 13h6M9 17h4"/>',
     more: '<circle cx="5" cy="12" r="1.6"/><circle cx="12" cy="12" r="1.6"/><circle cx="19" cy="12" r="1.6"/>',
   };
 

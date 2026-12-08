@@ -21,7 +21,7 @@
   const KIND_PLURAL = { task: "Задачи", pilot: "Пилоты", order: "Поручения" };
   const KIND_NEW = { task: "Новая задача", pilot: "Новый пилот", order: "Новое поручение" };
   const KIND_EDIT = { task: "Обновить задачу", pilot: "Обновить пилота", order: "Обновить поручение" };
-  const TAB_OF = { task: "tasks", pilot: "pilots", order: "more" };
+  const TAB_OF = { task: "tasks", pilot: "pilots", order: "orders" };
 
   const ICONS = {
     home: '<path d="M3 11.2 12 4l9 7.2"/><path d="M5.5 10.4V20h13v-9.6"/>',
@@ -250,6 +250,7 @@
   function tabRoute(tab) {
     if (tab === "pilots") return { name: "list", kind: "pilot", tab: "pilots" };
     if (tab === "tasks") return { name: "list", kind: "task", tab: "tasks" };
+    if (tab === "orders") return { name: "list", kind: "order", tab: "orders" };
     if (tab === "more") return { name: "more", tab: "more" };
     return { name: "home", tab: "home" };
   }
@@ -425,6 +426,7 @@
       ["home", "Неделя", "home"],
       ["pilots", "Пилоты", "target"],
       ["tasks", "Задачи", "check"],
+      ["orders", "Поручения", "order"],
     ];
     items.push(["dashboard",
       state.user.role === "manager" || state.user.role === "director" ? "Мои статусы" : "Дашборд",
@@ -446,6 +448,10 @@
       }
       if (key === "tasks") {
         const count = state.items.filter((entry) => entry.kind === "task" && entry.status !== "Завершён").length;
+        if (count) item.append(el("span", "n", count));
+      }
+      if (key === "orders") {
+        const count = state.items.filter((entry) => entry.kind === "order" && entry.status !== "Завершён").length;
         if (count) item.append(el("span", "n", count));
       }
       item.onclick = () => {
@@ -614,7 +620,7 @@
           openEditor(kind, null, { name: "home", tab: "home" });
         }));
       };
-      if (state.user.role === "manager") {
+      if (["manager", "director"].includes(state.user.role)) {
         add("Новый пилот", "pilot");
         add("Новая задача", "task");
       } else if (state.user.role === "ceo") {
@@ -704,6 +710,7 @@
       ["home", "Неделя", "home"],
       ["pilots", "Пилоты", "target"],
       ["tasks", "Задачи", "check"],
+      ["orders", "Поручения", "order"],
       ["more", "Ещё", "more"],
     ];
     const active = route.tab || "home";
@@ -846,7 +853,7 @@
       const row = el("button", "list-row");
       row.type = "button";
       row.append(icon("order"), el("span", null, "Поручения"), el("span", "count", orders.length), el("span", "chev", "›"));
-      row.onclick = () => go("list", { kind: "order", tab: "more", back: { name: "home", tab: "home" } });
+      row.onclick = () => go("list", { kind: "order", tab: "orders", back: { name: "home", tab: "home" } });
       root.append(row);
     }
   }
@@ -1001,7 +1008,8 @@
     const all = state.items.filter((item) => item.kind === kind);
     const active = all.filter((item) => item.status !== "Завершён");
     const done = all.filter((item) => item.status === "Завершён");
-    const canCreate = (state.user.role === "manager" && kind !== "order") || (state.user.role === "ceo" && kind === "order");
+    const canCreate = (["manager", "director"].includes(state.user.role) && kind !== "order")
+      || (state.user.role === "ceo" && kind === "order");
 
     const activeWord = active.length === 1 ? "активный" : "активных";
     const doneWord = done.length === 1 ? "завершён" : "завершено";
@@ -1277,8 +1285,9 @@
     }
 
     const own = item.owner === state.user.name && (item.department || "") === (state.user.department || "");
-    const canEdit = state.user.role === "manager" && own;
-    const canDelete = item.kind === "task" && (state.user.role === "admin" || (state.user.role === "manager" && own));
+    const canEdit = ["manager", "director"].includes(state.user.role) && own;
+    const canDelete = item.kind === "task"
+      && (state.user.role === "admin" || (["manager", "director"].includes(state.user.role) && own));
     const actions = el("div", "form-actions");
     if (canEdit) {
       actions.append(button("Обновить", "btn block", () => {
@@ -1345,7 +1354,7 @@
     status.value = item?.status || STATUS[0];
     field(form, "Текущий статус", status, true);
 
-    if (kind === "task" && state.user.role === "manager") {
+    if (kind === "task" && ["manager", "director"].includes(state.user.role)) {
       const pilots = state.items
         .filter((entry) => entry.kind === "pilot")
         .sort((a, b) => Number(a.status === "Завершён") - Number(b.status === "Завершён")
@@ -1929,7 +1938,6 @@
   function renderMore(root) {
     head(root, "Ещё");
     const role = state.user.role;
-    const orders = state.items.filter((item) => item.kind === "order").length;
     const rows = [];
     if (role === "ceo" || role === "admin") {
       rows.push(["Дашборд", "chart", "", () => {
@@ -1940,12 +1948,6 @@
         go("dashboard", { tab: "more", back: { name: "more", tab: "more" } });
       }]);
     }
-    rows.push(["Поручения", "order", orders ? String(orders) : "", () => {
-      query = "";
-      dueFilter = "all";
-      showDone = false;
-      go("list", { kind: "order", tab: "more" });
-    }]);
     if (role !== "ceo") {
       rows.push(["Архив", "archive", String(state.archived.length || ""), () => {
         go("archive", { tab: "more", back: { name: "more", tab: "more" } });
@@ -2185,6 +2187,7 @@
     if (!bootScreen) return;
     if (bootScreen === "pilots") route = tabRoute("pilots");
     else if (bootScreen === "tasks") route = tabRoute("tasks");
+    else if (bootScreen === "orders") route = tabRoute("orders");
     else if (bootScreen === "subscribe") {
       route = { name: "subscribe", tab: "more", back: { name: "more", tab: "more" } };
     } else if (bootScreen === "dashboard" && ["ceo", "admin"].includes(state?.user?.role)) {
