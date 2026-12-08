@@ -237,6 +237,21 @@ async function send(env, chatId, text, buttons) {
   });
 }
 
+function appButton(origin, text, screen = "") {
+  return { text, web_app: { url: origin + (screen ? `/?s=${screen}` : "/") } };
+}
+
+function startKeyboard(origin, role) {
+  const rows = [[appButton(origin, "📊 Открыть Пульс недели")]];
+  if (role === "ceo" || role === "admin") {
+    rows.push([appButton(origin, "📈 Дашборд", "dashboard"), appButton(origin, "🎯 Пилоты", "pilots")]);
+  } else {
+    rows.push([appButton(origin, "✍️ Сдать отчёт", "report"), appButton(origin, "🎯 Пилоты", "pilots")]);
+  }
+  rows.push([appButton(origin, "📌 Задачи", "tasks"), appButton(origin, "📅 Календарь", "subscribe")]);
+  return { inline_keyboard: rows };
+}
+
 async function processUpdate(update, env, origin) {
   const message = update.message;
   if (!message || !message.from || message.chat.type !== "private") return;
@@ -244,11 +259,15 @@ async function processUpdate(update, env, origin) {
   const text = String(message.text || "").trim();
   const command = text.split(/[\s@]/)[0].toLowerCase();
   if (command === "/start" || command === "/menu") {
+    await telegram(env, "setChatMenuButton", {
+      chat_id: user.id,
+      menu_button: { type: "web_app", text: "Пульс недели", web_app: { url: origin } },
+    });
     await send(env, user.id,
       `👋 <b>Привет, ${esc(user.name)}!</b>\n\n` +
       "Это «Пульс недели» — 3 результата и 3 задачи на неделю.\n" +
-      "Откройте приложение, чтобы заполнить отчёт и посмотреть пилотов.",
-      origin ? [[{ text: "📊 Открыть Пульс недели", web_app: { url: origin + "/" } }]] : []);
+      "Выберите раздел — приложение откроется сразу в нужном месте.",
+      startKeyboard(origin, user.role).inline_keyboard);
     return;
   }
   if (command === "/myid") {

@@ -9,7 +9,8 @@
 - `GET /setup?key=...` — устанавливает webhook.
 - `GET /api/state` — проверка `initData` через Web Crypto, D1, пользователь, роль администратора из `ADMIN_IDS`.
 - `POST /api/register` — имя, отдел, запрашиваемая роль.
-- `/start` и `/myid` в боте.
+- `/start` и `/myid` в боте; `/start` присылает кнопки разделов и ставит постоянную кнопку WebApp.
+- Deep links `?s=report|pilots|tasks|dashboard|subscribe`.
 - D1-схема всех таблиц уже лежит в `worker/schema.sql`.
 
 ## Чего пока нет

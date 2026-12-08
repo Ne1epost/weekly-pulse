@@ -811,9 +811,42 @@ class Pulse:
             raise RuntimeError("Telegram API rejected the request")
         return result["result"]
 
-    def send(self, chat, text, button=False):
+    def app_button(self, text, screen=""):
+        url = self.url + (f"?s={screen}" if screen else "")
+        return {"text": text, "web_app": {"url": url}}
+
+    def start_keyboard(self, role=None):
+        rows = [[self.app_button("📊 Открыть Пульс недели")]]
+        if role in ("ceo", "admin"):
+            rows.append([self.app_button("📈 Дашборд", "dashboard"), self.app_button("🎯 Пилоты", "pilots")])
+        else:
+            rows.append([self.app_button("✍️ Сдать отчёт", "report"), self.app_button("🎯 Пилоты", "pilots")])
+        rows.append([self.app_button("📌 Задачи", "tasks"), self.app_button("📅 Календарь", "subscribe")])
+        return {"inline_keyboard": rows}
+
+    def set_chat_menu(self, chat_id):
+        try:
+            self.bot("setChatMenuButton", chat_id=chat_id, menu_button={
+                "type": "web_app", "text": "Пульс недели", "web_app": {"url": self.url},
+            })
+        except Exception as error:
+            logging.warning("Не удалось обновить меню чата (%s)", type(error).__name__)
+
+    def setup_commands(self):
+        try:
+            self.bot("setMyCommands", commands=[
+                {"command": "app", "description": "Открыть Пульс недели"},
+                {"command": "start", "description": "Начать"},
+                {"command": "summary", "description": "Сводка для CEO"},
+            ])
+        except Exception as error:
+            logging.warning("Не удалось обновить меню команд (%s)", type(error).__name__)
+
+    def send(self, chat, text, button=False, keyboard=None):
         markup = {}
-        if button:
+        if keyboard is not None:
+            markup["reply_markup"] = keyboard
+        elif button:
             markup["reply_markup"] = {"inline_keyboard": [[
                 {"text": "Открыть Пульс недели", "web_app": {"url": self.url}}
             ]]}
@@ -848,8 +881,13 @@ class Pulse:
             return
         with self.db() as db:
             db.execute("INSERT OR REPLACE INTO chats VALUES(?,?)", (owner, chat["id"]))
-        self.send(chat["id"], f"Пульс недели · проекты, задачи и сроки\nВаш Telegram ID: {owner}",
-                  button=True)
+            row = db.execute("SELECT role FROM users WHERE id=?", (owner,)).fetchone()
+        role = row["role"] if row else None
+        self.set_chat_menu(chat["id"])
+        hint = "Выберите раздел — откроется сразу в нужном месте." if role else "Заполните заявку в приложении — администратор подтвердит роль."
+        self.send(chat["id"],
+                  f"👋 Пульс недели · проекты, задачи и сроки\nВаш Telegram ID: {owner}\n\n{hint}",
+                  keyboard=self.start_keyboard(role))
 
     def remind(self, now):
         if now.hour < 9:
@@ -1049,6 +1087,7 @@ def main():
         raise SystemExit("BOT_TOKEN не задан.")
     pulse = Pulse(os.environ.get("PULSE_DB", ROOT / "pulse.sqlite3"), config,
                   token, url)
+    pulse.setup_commands()
     server = ThreadingHTTPServer((os.environ.get("HOST", "127.0.0.1"),
                                   int(os.environ.get("PORT", "8080"))), Handler)
     server.pulse = pulse
