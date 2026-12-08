@@ -6,6 +6,10 @@
   const who = document.getElementById("who");
   const overlay = document.getElementById("overlay");
   const toastEl = document.getElementById("toast");
+  const haptic = () => { try { webApp?.HapticFeedback?.impactOccurred?.("light"); } catch { /* необязательно */ } };
+  const sidebar = document.getElementById("sidebar");
+  const rotate = document.getElementById("rotate");
+  const wideBtn = document.getElementById("wideBtn");
 
   const STATUS = ["По плану", "Под риском", "Заблокирован", "Завершён"];
   const STAGES = ["Подготовка", "Проверка", "Подведение итогов", "Завершён"];
@@ -30,6 +34,7 @@
     order: '<path d="M6 4h9l3 3v13H6z"/><path d="M9 9h6M9 13h6M9 17h4"/>',
     chart: '<path d="M4 20V10M10 20V4M16 20v-7M22 20H2"/>',
     calendar: '<rect x="4" y="5" width="16" height="15" rx="2"/><path d="M8 3v4M16 3v4M4 10h16M9 14h2M13 14h2M9 17h2"/>',
+    maximize: '<path d="M8 4H4v4M16 4h4v4M8 20H4v-4M16 20h4v-4"/>',
   };
 
   let state = null;
@@ -39,6 +44,8 @@
   let showDone = false;
   let busy = false;
   let calendarUrl = null;
+  let forcedWide = false;
+  let wideMode = false;
 
   const THEME_KEY = "pulse-theme-v2";
   let themeChoice = "auto";
@@ -339,9 +346,131 @@
 
   /* ── screens ── */
 
+  function computeWide() {
+    return window.innerWidth >= 900 || (forcedWide && window.innerWidth > window.innerHeight);
+  }
+
+  async function enterWideMode() {
+    if (!state?.user?.role) return;
+    haptic();
+    forcedWide = true;
+    let fullscreen = false;
+    try {
+      if (webApp?.requestFullscreen) { await webApp.requestFullscreen(); fullscreen = true; }
+      if (webApp?.lockOrientation) await webApp.lockOrientation("landscape");
+    } catch { /* клиент может не поддерживать */ }
+    if (!fullscreen) {
+      try { await document.documentElement.requestFullscreen?.(); } catch { /* необязательно */ }
+      try { await screen.orientation?.lock?.("landscape"); } catch { /* необязательно */ }
+    }
+    syncWide(true);
+  }
+
+  async function exitWideMode() {
+    forcedWide = false;
+    rotate.hidden = true;
+    try { await webApp?.exitFullscreen?.(); } catch { /* необязательно */ }
+    try { await document.exitFullscreen?.(); } catch { /* необязательно */ }
+    try { screen.orientation?.unlock?.(); } catch { /* необязательно */ }
+    syncWide(true);
+  }
+
+  function syncWide(force = false) {
+    const nextWide = computeWide() && Boolean(state?.user?.role);
+    rotate.hidden = !(forcedWide && window.innerWidth <= window.innerHeight);
+    document.body.classList.toggle("wide", nextWide);
+    if (nextWide !== wideMode || force) {
+      wideMode = nextWide;
+      render();
+    }
+  }
+
+  function renderSidebar() {
+    sidebar.replaceChildren();
+    const brand = el("div", "side-brand");
+    brand.append(el("div", "side-mark", "П"));
+    const brandText = el("div");
+    brandText.append(el("b", null, "Пульс недели"), el("span", null, "пульт руководителя"));
+    brand.append(brandText);
+    sidebar.append(brand);
+
+    const activeTab = route.tab || "home";
+    const items = [
+      ["home", "Неделя", "home"],
+      ["pilots", "Пилоты", "target"],
+      ["tasks", "Задачи", "check"],
+    ];
+    if (state.user.role === "ceo" || state.user.role === "admin") {
+      items.push(["dashboard", "Дашборд", "chart"]);
+    }
+    items.push(["more", "Ещё", "more"]);
+
+    const nav = el("div");
+    for (const [key, label, iconName] of items) {
+      const item = el("button", "side-item");
+      item.type = "button";
+      const isActive = key === "dashboard"
+        ? route.name === "dashboard" || route.name === "department"
+        : key === activeTab;
+      if (isActive) item.setAttribute("aria-current", "page");
+      item.append(icon(iconName), el("span", null, label));
+      if (key === "pilots") {
+        const count = state.items.filter((entry) => entry.kind === "pilot" && entry.status !== "Завершён").length;
+        if (count) item.append(el("span", "n", count));
+      }
+      if (key === "tasks") {
+        const count = state.items.filter((entry) => entry.kind === "task" && entry.status !== "Завершён").length;
+        if (count) item.append(el("span", "n", count));
+      }
+      item.onclick = () => {
+        if (key === "dashboard") {
+          go("dashboard", { tab: "more", back: { name: "more", tab: "more" } });
+        } else {
+          goTab(key);
+        }
+      };
+      nav.append(item);
+    }
+    sidebar.append(el("div", "side-label", "Разделы"), nav);
+
+    const report = el("div", "side-report");
+    if (state.user.role === "manager") {
+      const me = state.reporting.participants[0];
+      report.append(
+        el("b", null, me && me.submitted_at ? "Отчёт сдан" : "Отчёт не сдан"),
+        el("span", null, state.reporting.due ? "Срок: " + fmtLong(state.reporting.due) : "Срок не назначен"),
+      );
+    } else {
+      const total = state.reporting.participants.length;
+      const submitted = state.reporting.participants.filter((person) => person.submitted_at).length;
+      report.append(
+        el("b", null, "Сдали " + submitted + " из " + total),
+        el("span", null, "Неделя " + weekLabel(state.reporting.week)),
+      );
+    }
+    sidebar.append(el("div", "side-label", "Отчётность"), report);
+
+    const foot = el("div", "side-foot");
+    if (forcedWide) {
+      foot.append(button("Свернуть", "btn ghost block", exitWideMode));
+    }
+    const userCard = el("div", "side-user");
+    const avatar = el("div", "ava");
+    avatar.textContent = String(state.user.name || "?").trim().slice(0, 1).toUpperCase();
+    const userText = el("div");
+    userText.append(el("b", null, state.user.name), el("span", null, ROLES[state.user.role]));
+    userCard.append(avatar, userText);
+    foot.append(userCard);
+    sidebar.append(foot);
+  }
+
   function render() {
     if (!state) return;
+    document.body.classList.toggle("wide", wideMode);
+    sidebar.hidden = !wideMode;
+    if (wideMode) renderSidebar();
     who.hidden = !state.user;
+    wideBtn.hidden = !state.user?.role;
     if (state.user) {
       who.textContent = state.user.role
         ? `${ROLES[state.user.role]} · ${state.user.name}`
@@ -402,6 +531,7 @@
 
   function renderHome(root) {
     const leader = state.user.role !== "manager";
+    root.classList.add("home-screen", leader ? "home-leader" : "home-manager");
     head(root, leader ? "Пульс" : "Моя неделя", { sub: "Неделя " + weekLabel(state.reporting.week) });
     if (leader) leaderHome(root); else managerHome(root);
   }
@@ -1536,6 +1666,9 @@
     rows.push(["Подписка на календарь", "calendar", "", () => {
       go("subscribe", { tab: "more", back: { name: "more", tab: "more" } });
     }]);
+    if (!wideMode) {
+      rows.push(["Широкий режим", "maximize", "", () => { enterWideMode(); }]);
+    }
 
     for (const [label, iconName, count, action] of rows) {
       const row = el("button", "list-row");
@@ -1749,11 +1882,21 @@
     }
   });
 
+  wideBtn?.addEventListener("click", enterWideMode);
+  document.getElementById("rotateCancel")?.addEventListener("click", exitWideMode);
+  window.addEventListener("resize", () => syncWide());
+  window.addEventListener("orientationchange", () => setTimeout(() => syncWide(), 120));
+
   if (!webApp?.initData) {
     renderNoAuth();
   } else {
     api("/api/state")
-      .then((next) => { state = next; render(); })
+      .then((next) => {
+        state = next;
+        wideMode = computeWide() && Boolean(next.user?.role);
+        document.body.classList.toggle("wide", wideMode);
+        render();
+      })
       .catch((error) => {
         view.replaceChildren();
         const card = el("section", "card");
