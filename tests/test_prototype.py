@@ -9,7 +9,8 @@ class PrototypeTest(unittest.TestCase):
         self.html = (ROOT / "prototype.html").read_text(encoding="utf-8")
 
     def test_prototype_covers_key_screens(self):
-        for marker in ("Моя неделя", "Пилоты", "Дашборд", "Комментарии", "Черновик", "Календарь"):
+        for marker in ("Моя неделя", "Пилоты", "Дашборд", "Отдел", "Комментарии",
+                       "Черновик", "Календарь", "Подписка на календарь"):
             self.assertIn(marker, self.html)
 
     def test_prototype_is_self_contained(self):
