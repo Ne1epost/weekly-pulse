@@ -526,3 +526,36 @@ body.wide .home-manager > .list { grid-column: 2; grid-row: 5; grid-template-col
 body.wide .home-manager > .list-row { grid-column: 2; grid-row: 6; margin-bottom: 0; }
 body.wide .home-manager > .empty { grid-column: 2; grid-row: 4; }
 body.wide .home-screen .ring-wide { display: grid; }
+
+/* ── правки после UX-аудита ── */
+@media (max-width: 899px) {
+  .report-submit {
+    position: sticky; bottom: calc(72px + env(safe-area-inset-bottom)); z-index: 7;
+    margin-top: 10px;
+    box-shadow: 0 -10px 24px color-mix(in srgb, var(--bg) 75%, transparent), 0 8px 20px rgba(20, 30, 50, .16);
+  }
+}
+body.wide .report-submit { position: static; box-shadow: none; }
+
+.stat span { font-size: 11.5px; white-space: normal; line-height: 1.2; }
+
+details.note-person summary { cursor: pointer; font-weight: 650; font-size: 13px; padding: 6px 0; }
+details.note-person[open] summary { margin-bottom: 4px; }
+
+body.wide .home-leader .pulse-card { display: none; }
+
+.wb-search { position: relative; }
+.wb-suggest {
+  position: absolute; top: calc(100% + 6px); left: 0; right: 0; z-index: 60;
+  padding: 6px; border-radius: 12px; border: 1px solid var(--line);
+  background: var(--surface); box-shadow: var(--shadow);
+}
+.wb-suggest-row {
+  display: grid; gap: 1px; width: 100%; padding: 8px 10px;
+  border: 0; border-radius: 8px; background: none; color: var(--ink);
+  text-align: left; font-size: 13px;
+}
+.wb-suggest-row:hover { background: var(--surface-2); }
+.wb-suggest-row small { color: var(--muted); font-size: 11px; }
+
+.btn[hidden] { display: none; }

@@ -170,7 +170,7 @@
     box-shadow: inset 0 1px 0 rgba(255, 255, 255, .16);
   }
   .kpi b { display: block; font-size: 22px; line-height: 1.1; letter-spacing: -.02em; }
-  .kpi span { display: block; color: var(--muted); font-size: 10.5px; margin-top: 3px; }
+  .kpi span { display: block; color: var(--muted); font-size: 11.5px; margin-top: 3px; line-height: 1.2; }
 
   .section-head { display: flex; align-items: baseline; justify-content: space-between; margin: 4px 2px 9px; }
   .section-head h2 { font-size: 13px; font-weight: 650; letter-spacing: .01em; }
@@ -475,7 +475,7 @@
     const [title, subtitle] = titles[state.section] || titles.dashboard;
     bar.innerHTML = `
       <div class="crumbs"><b>${esc(title)}</b><span>${esc(subtitle)}</span></div>
-      <div class="search"><span>⌕</span><input id="q" type="search" placeholder="Поиск по пилотам" value="${esc(state.query)}"></div>
+      <div class="search"><span>⌕</span><input id="q" type="search" placeholder="Поиск по пилотам и задачам" value="${esc(state.query)}"></div>
       <button class="add" data-act="add">＋ Новая запись</button>
       <button class="bell" data-act="bell" aria-label="Уведомления">◔</button>
       <div class="avatar" title="${esc(DATA.user.name)}">${esc(DATA.user.initial)}</div>`;
@@ -576,7 +576,10 @@
   }
 
   function tasksContent() {
-    return `<div class="table">${DATA.tasks.map((task) => `
+    const query = state.query.trim().toLowerCase();
+    const tasks = DATA.tasks.filter((task) =>
+      !query || (task.title + " " + task.pilot + " " + task.dept).toLowerCase().includes(query));
+    return `<div class="table">${tasks.map((task) => `
       <button class="trow" data-act="task">
         <span>${esc(task.title)}<br><span class="muted">${esc(task.pilot)}</span></span>
         <span class="status s${task.status}">${statusName(task.status)}</span>
@@ -682,12 +685,6 @@
     if (action.dataset.act === "add") toast("Новая запись — форма в приложении");
     if (action.dataset.act === "bell") toast("Уведомления — в приложении");
     if (action.dataset.act === "task") toast("Карточка задачи — в приложении");
-  });
-
-  content.addEventListener("input", (event) => {
-    if (event.target.id !== "q") return;
-    state.query = event.target.value;
-    renderContent();
   });
 
   bar.addEventListener("input", (event) => {

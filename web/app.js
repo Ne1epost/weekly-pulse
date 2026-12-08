@@ -502,6 +502,30 @@
     return ring;
   }
 
+  function showWideSuggestions(input, container) {
+    const old = container.querySelector(".wb-suggest");
+    if (old) old.remove();
+    const query = input.value.trim().toLowerCase();
+    if (query.length < 2) return;
+    const matches = state.items.filter((item) => {
+      const values = [item.title, item.owner, item.department, item.pilot ? item.pilot.title : ""];
+      return values.filter(Boolean).some((value) => String(value).toLowerCase().includes(query));
+    }).slice(0, 6);
+    if (!matches.length) return;
+    const list = el("div", "wb-suggest");
+    for (const item of matches) {
+      const row = el("button", "wb-suggest-row");
+      row.type = "button";
+      row.append(el("span", null, item.title), el("small", null, KIND[item.kind] + (item.department ? " · " + item.department : "")));
+      row.onclick = () => {
+        list.remove();
+        openItem(item, { name: "home", tab: "home" });
+      };
+      list.append(row);
+    }
+    container.append(list);
+  }
+
   function renderWidebar() {
     widebar.replaceChildren();
     const titles = {
@@ -530,6 +554,11 @@
     input.value = route.name === "search" ? route.q || "" : "";
     input.setAttribute("aria-label", "Поиск по записям");
     input.onkeydown = (event) => {
+      if (event.key === "Escape") {
+        const list = widebar.querySelector(".wb-suggest");
+        if (list) list.remove();
+        return;
+      }
       if (event.key !== "Enter") return;
       const query = input.value.trim();
       if (query.length < 2) {
@@ -538,6 +567,7 @@
       }
       go("search", { q: query, tab: route.tab || "home", back: { name: "home", tab: "home" } });
     };
+    input.oninput = () => showWideSuggestions(input, search);
     search.append(input);
     widebar.append(search);
 
@@ -576,7 +606,11 @@
 
   function renderSearch(root) {
     const query = (route.q || "").trim();
-    head(root, "Поиск", { back: () => go("home", { tab: "home" }), sub: query ? "«" + query + "»" : "" });
+    if (wideMode) {
+      root.append(el("h2", "section-title", "Результаты" + (query ? " · «" + query + "»" : "")));
+    } else {
+      head(root, "Поиск", { back: () => go("home", { tab: "home" }), sub: query ? "«" + query + "»" : "" });
+    }
     if (query.length < 2) {
       root.append(emptyBlock("Введите запрос", "Минимум два символа."));
       return;
@@ -744,7 +778,7 @@
       for (const input of [...doneInputs, ...nextInputs]) {
         input.addEventListener("input", scheduleDraft);
       }
-      const submit = button("Сдать отчёт", "btn block");
+      const submit = button("Сдать отчёт", "btn block report-submit");
       submit.onclick = () => {
         clearTimeout(draftTimer);
         const done = doneInputs.map((input) => input.value.trim());
@@ -755,8 +789,8 @@
         }
         submitReport({ done, next });
       };
-      card.append(submit);
       card.append(el("p", "hint", "Если изменений нет, отчёт всё равно нужно сдать — это подтверждение, что неделя проверена."));
+      card.append(submit);
     } else if (me.notes) {
       readNotes(card, me.notes);
     } else {
@@ -799,7 +833,7 @@
   function leaderHome(root) {
     const pilots = state.items.filter((item) => item.kind === "pilot");
     const active = pilots.filter((item) => item.status !== "Завершён");
-    const pulse = el("section", "card");
+    const pulse = el("section", "card pulse-card");
     pulse.append(el("h2", null, "Активные пилоты · " + active.length));
     pulse.append(stats([
       [active.filter((item) => item.status === "Заблокирован").length, "заблокировано"],
@@ -867,22 +901,20 @@
     if (state.user.role !== "manager") {
       const withNotes = report.participants.filter((person) => person.submitted_at && person.notes);
       if (withNotes.length) {
-        const details = el("details", "notes");
-        details.append(el("summary", null, "Отчёты 3+3 · " + withNotes.length));
+        card.append(el("h3", null, "Отчёты 3+3"));
         for (const person of withNotes) {
-          const block = el("div", "note-person");
-          block.append(el("b", null, person.name + (person.department ? " · " + person.department : "")));
-          block.append(el("h4", null, "Результаты"));
+          const details = el("details", "note-person");
+          details.append(el("summary", null, person.name + (person.department ? " · " + person.department : "")));
+          details.append(el("h4", null, "Результаты"));
           const doneList = el("ol");
           for (const value of person.notes.done) doneList.append(el("li", null, value));
-          block.append(doneList);
-          block.append(el("h4", null, "Планы"));
+          details.append(doneList);
+          details.append(el("h4", null, "Планы"));
           const nextList = el("ol");
           for (const value of person.notes.next) nextList.append(el("li", null, value));
-          block.append(nextList);
-          details.append(block);
+          details.append(nextList);
+          card.append(details);
         }
-        card.append(details);
       }
     }
 
@@ -1448,6 +1480,9 @@
       select.value = user.role || user.requested_role;
       form.append(select);
       const save = button(user.role ? "Сохранить" : "Подтвердить", "btn ghost");
+      const originalRole = user.role || user.requested_role;
+      if (user.role) save.hidden = true;
+      select.onchange = () => { save.hidden = select.value === originalRole; };
       save.onclick = async () => {
         save.disabled = true;
         try {
