@@ -14,6 +14,7 @@
   const KIND = { task: "Задача", pilot: "Пилот", order: "Поручение" };
   const KIND_PLURAL = { task: "Задачи", pilot: "Пилоты", order: "Поручения" };
   const KIND_NEW = { task: "Новая задача", pilot: "Новый пилот", order: "Новое поручение" };
+  const KIND_EDIT = { task: "Обновить задачу", pilot: "Обновить пилота", order: "Обновить поручение" };
   const TAB_OF = { task: "tasks", pilot: "pilots", order: "more" };
 
   const ICONS = {
@@ -529,6 +530,14 @@
     meta.append(el("span", isOverdue(item) ? "overdue" : null, dueLabel(item)));
     if (item.department) meta.append(el("span", null, item.department));
     if (item.kind === "pilot" && item.stage) meta.append(el("span", null, item.stage));
+    if (item.kind === "task" && item.pilot
+        && !(from && from.name === "detail" && from.id === item.pilot.id)) {
+      meta.append(el("span", null, item.pilot.title));
+    }
+    if (item.kind === "pilot") {
+      const count = state.items.filter((entry) => entry.kind === "task" && entry.pilot_id === item.id).length;
+      if (count) meta.append(el("span", null, count + " " + plural(count, "задача", "задачи", "задач")));
+    }
     card.append(meta);
     card.onclick = () => openItem(item, from);
     return card;
@@ -650,6 +659,15 @@
     if (item.owner) meta.append(el("span", null, "Ответственный: " + item.owner));
     root.append(meta);
 
+    if (item.pilot) {
+      const row = el("div", "pilot-link");
+      row.append(el("span", "muted", "Пилот"), button(item.pilot.title, "link", () => {
+        const pilot = state.items.find((entry) => entry.id === item.pilot.id);
+        if (pilot) openItem(pilot, { name: "detail", id: item.id, tab: route.tab });
+      }));
+      root.append(row);
+    }
+
     if (item.kind === "pilot") {
       const idx = Math.max(0, STAGES.indexOf(item.stage));
       const steps = el("div", "steps");
@@ -696,6 +714,15 @@
       root.append(card);
     }
 
+    if (item.kind === "pilot") {
+      const tasks = state.items.filter((entry) => entry.kind === "task" && entry.pilot_id === item.id);
+      if (tasks.length) {
+        const done = tasks.filter((entry) => entry.status === "Завершён").length;
+        sectionTitle(root, "Задачи пилота · " + tasks.length + (done ? " · готово " + done : ""));
+        root.append(itemList(tasks, { name: "detail", id: item.id, tab: route.tab }));
+      }
+    }
+
     const history = el("details", "card");
     const summary = el("summary", null, "История обновлений · " + item.history.length);
     history.append(summary);
@@ -740,7 +767,7 @@
   function renderEditor(root, kind, id) {
     const item = id ? [...state.items, ...state.archived].find((entry) => entry.id === id) : null;
     const isNew = !item;
-    head(root, isNew ? KIND_NEW[kind] : "Обновление", { back, sub: KIND[kind] });
+    head(root, isNew ? KIND_NEW[kind] : KIND_EDIT[kind], { back, sub: KIND[kind] });
 
     const form = el("form", "card");
     const title = document.createElement("input");
@@ -785,6 +812,27 @@
     }
     status.value = item?.status || STATUS[0];
     field(form, "Текущий статус", status, true);
+
+    if (kind === "task" && state.user.role === "manager") {
+      const pilots = state.items
+        .filter((entry) => entry.kind === "pilot")
+        .sort((a, b) => Number(a.status === "Завершён") - Number(b.status === "Завершён")
+          || a.title.localeCompare(b.title, "ru"));
+      const pilot = document.createElement("select");
+      pilot.name = "pilotId";
+      const none = document.createElement("option");
+      none.value = "";
+      none.textContent = "Без пилота";
+      pilot.append(none);
+      for (const entry of pilots) {
+        const option = document.createElement("option");
+        option.value = entry.id;
+        option.textContent = entry.title + (entry.status === "Завершён" ? " · завершён" : "");
+        pilot.append(option);
+      }
+      pilot.value = item?.pilot_id ? String(item.pilot_id) : "";
+      field(form, "Пилот", pilot, false);
+    }
 
     if (kind === "pilot") {
       const goal = document.createElement("textarea");
@@ -850,6 +898,7 @@
       };
       if (item) body.id = item.id;
       if (state.user.role === "ceo" && kind === "order") body.ownerId = data.ownerId;
+      if (kind === "task") body.pilotId = data.pilotId || "";
       if (kind === "pilot") {
         body.goal = data.goal;
         body.criteria = data.criteria;

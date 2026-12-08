@@ -300,3 +300,6 @@ details.card[open] summary { margin-bottom: 12px; }
 .toast[data-kind="error"] { background: var(--danger); color: #fff; }
 
 .list + .list-row { margin-top: 10px; }
+
+.link { background: none; border: 0; padding: 0; color: var(--accent); font-weight: 600; text-align: left; }
+.pilot-link { display: flex; align-items: center; gap: 8px; margin: -6px 0 14px; font-size: 14px; min-height: 24px; }
