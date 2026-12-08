@@ -296,20 +296,63 @@ function usersPanel() {
 }
 
 function reportingPanel() {
+  const {week, due, participants} = state.reporting;
+  const isManager = state.user.role === "manager";
+  const isAdmin = state.user.role === "admin";
+  add(content, "h2", "Отчётность");
+  add(content, "p", "Неделя с " + formatDate(week) + (due ? " · срок " + formatDate(due) : " · срок не назначен"));
+  if (isManager) {
+    const submitted = participants[0]?.submitted_at;
+    if (submitted) {
+      add(content, "p", "Отчёт сдан " + formatDate(submitted) +
+        (due && submitted.slice(0, 10) > due ? " · после срока" : ""));
+      return;
+    }
+    add(content, "p", "Проверьте задачи, пилоты и поручения. Если изменений нет, отчёт всё равно можно сдать.");
+    const button = add(content, "button", "Сдать отчёт");
+    button.onclick = async () => {
+      button.disabled = true;
+      message.textContent = "";
+      try {
+        await api("/api/reporting/submit", {week});
+        await refresh();
+        message.textContent = "Отчёт сдан.";
+      } catch (error) {
+        message.textContent = error.message;
+      } finally {
+        button.disabled = false;
+      }
+    };
+    return;
+  }
+  const pending = participants.filter((person) => !person.submitted_at);
+  add(content, "p", "Сдали " + (participants.length - pending.length) + " из " + participants.length);
+  const roster = add(content, "ul");
+  for (const person of participants) {
+    let status = "Не сдан";
+    if (person.submitted_at) {
+      status = "Сдан " + formatDate(person.submitted_at);
+      if (due && person.submitted_at.slice(0, 10) > due) status += " · после срока";
+    } else if (due && due < state.today) {
+      status = "Не сдан · просрочен";
+    }
+    if (isAdmin && !person.bot_connected) status += " · бот не запущен";
+    add(roster, "li", [person.department, person.name, status].filter(Boolean).join(" · "));
+  }
+  if (!isAdmin) return;
   const form = add(content, "form");
-  add(form, "h2", "Отчётность");
-  add(form, "p", "Получатели — начальники отделов с подтверждённой ролью.");
-  field(form, "Общий срок отчётности", "due", state.reporting_due ?? "", {type: "date"});
+  field(form, "Срок сдачи за эту неделю", "due", due ?? "", {type: "date"});
   const save = add(form, "button", "Сохранить срок и оповестить");
-  const remind = add(form, "button", "Напомнить о заполнении сейчас");
+  const remind = add(form, "button", "Напомнить тем, кто не сдал · " + pending.length);
   remind.type = "button";
+  remind.disabled = !pending.length;
 
   async function notify(action) {
     save.disabled = true;
     remind.disabled = true;
     message.textContent = "Отправляем уведомления…";
     try {
-      const result = await api("/api/reporting", {action, due: form.elements.due.value});
+      const result = await api("/api/reporting", {action, week, due: form.elements.due.value});
       if (result.sent === undefined) {
         message.textContent = "Дата не изменилась.";
         return;
@@ -321,7 +364,7 @@ function reportingPanel() {
       message.textContent = error.message;
     } finally {
       save.disabled = false;
-      remind.disabled = false;
+      remind.disabled = !pending.length;
     }
   }
 
@@ -398,7 +441,7 @@ function render() {
   }
   const tabs = role === "admin"
     ? {users: "Пользователи", reporting: "Отчётность", ...kinds, archive: "Архив", export: "Экспорт"}
-    : {...kinds, ...(role === "manager" ? {archive: "Архив"} : {}), export: "Экспорт"};
+    : {reporting: "Отчётность", ...kinds, ...(role === "manager" ? {archive: "Архив"} : {}), export: "Экспорт"};
   if (!Object.hasOwn(tabs, section)) section = "pilot";
   for (const [kind, label] of Object.entries(tabs)) {
     const button = add(sections, "button", label);
@@ -432,7 +475,10 @@ function render() {
 
 async function refresh() {
   const next = await api("/api/state");
-  if (state?.user?.role !== next.user?.role) activeItem = undefined;
+  if (state?.user?.role !== next.user?.role) {
+    activeItem = undefined;
+    if (next.user?.role === "manager") section = "reporting";
+  }
   state = next;
   render();
 }

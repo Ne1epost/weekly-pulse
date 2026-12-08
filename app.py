@@ -7,7 +7,7 @@ import sqlite3
 import threading
 import time
 from contextlib import contextmanager
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qsl, urlsplit
@@ -81,6 +81,13 @@ class Pulse:
                 CREATE TABLE IF NOT EXISTS reporting (
                     id INTEGER PRIMARY KEY CHECK (id = 1), due TEXT NOT NULL
                 );
+                CREATE TABLE IF NOT EXISTS reporting_weeks (
+                    week TEXT PRIMARY KEY, due TEXT NOT NULL
+                );
+                CREATE TABLE IF NOT EXISTS report_submissions (
+                    week TEXT NOT NULL, owner TEXT NOT NULL REFERENCES users(id),
+                    submitted_at TEXT NOT NULL, PRIMARY KEY (week, owner)
+                );
                 CREATE TABLE IF NOT EXISTS reminders (
                     item_id INTEGER NOT NULL, due TEXT NOT NULL, milestone TEXT NOT NULL,
                     PRIMARY KEY (item_id, due, milestone)
@@ -94,6 +101,11 @@ class Pulse:
                 db.execute("INSERT OR IGNORE INTO users VALUES(?,?,?,?,?)",
                            (uid, entry["name"], entry.get("department", ""), role, role))
 
+            # Adopt the previous single deadline once, for the current reporting week.
+            db.execute("INSERT OR IGNORE INTO reporting_weeks SELECT ?, due FROM reporting",
+                       (self.week_start(),))
+            db.execute("DELETE FROM reporting")
+
     @contextmanager
     def db(self):
         db = sqlite3.connect(self.database)
@@ -106,6 +118,38 @@ class Pulse:
 
     def today(self):
         return datetime.now(self.zone)
+
+    def week_start(self, now=None):
+        day = (now or self.today()).date()
+        return (day - timedelta(days=day.weekday())).isoformat()
+
+    def reporting_status(self, db, user, week):
+        deadline = db.execute("SELECT due FROM reporting_weeks WHERE week=?", (week,)).fetchone()
+        scope = "users.id=?" if user["role"] == "manager" else (
+            "(users.role='manager' OR report_submissions.owner IS NOT NULL)")
+        parameters = (week, user["id"]) if user["role"] == "manager" else (week,)
+        rows = db.execute("""
+            SELECT users.name, users.department, report_submissions.submitted_at,
+                   chats.chat IS NOT NULL AS bot_connected
+            FROM users LEFT JOIN report_submissions
+                ON report_submissions.owner=users.id AND report_submissions.week=?
+            LEFT JOIN chats ON chats.owner=users.id
+            WHERE """ + scope + " ORDER BY users.department, users.name", parameters)
+        return {"week": week, "due": deadline["due"] if deadline else None,
+                "participants": [dict(row) for row in rows]}
+
+    def submit_report(self, user_id, body):
+        now = self.today()
+        week = self.week_start(now)
+        if body.get("week") != week:
+            raise ApiError(409, "Неделя сменилась. Обновите кабинет и проверьте отчёт.")
+        with self.db() as db:
+            db.execute("BEGIN IMMEDIATE")
+            user = db.execute("SELECT role FROM users WHERE id=?", (user_id,)).fetchone()
+            if not user or user["role"] != "manager":
+                raise ApiError(403, "Отчёт сдаёт начальник отдела.")
+            db.execute("INSERT OR IGNORE INTO report_submissions VALUES(?,?,?)",
+                       (week, user_id, now.isoformat(timespec="seconds")))
 
     def register(self, user_id, body):
         name = body.get("name")
@@ -155,7 +199,7 @@ class Pulse:
             parameters = (user_id,) if user["role"] == "manager" else ()
             rows = db.execute(query + scope[user["role"]] + " ORDER BY items.id DESC",
                               parameters).fetchall()
-            reporting = db.execute("SELECT due FROM reporting WHERE id=1").fetchone()
+            reporting = self.reporting_status(db, user, self.week_start())
             items = []
             archived = []
             for row in rows:
@@ -178,7 +222,7 @@ class Pulse:
                 else:
                     items.append(item)
         result = {"user": user, "items": items, "archived": archived, "managers": [],
-                  "reporting_due": reporting["due"] if reporting else None,
+                  "reporting_due": reporting["due"], "reporting": reporting,
                   "today": self.today().date().isoformat()}
         if user["role"] == "ceo":
             result["managers"] = [entry for entry in users.values() if entry["role"] == "manager"]
@@ -336,18 +380,21 @@ class Pulse:
             except (TypeError, ValueError):
                 raise ApiError(400, "Укажите дату отчётности.") from None
 
+        week = self.week_start()
+        if body.get("week") != week:
+            raise ApiError(409, "Неделя сменилась. Обновите раздел отчётности.")
         with self.db() as db:
             db.execute("BEGIN IMMEDIATE")
             admin = db.execute("SELECT role FROM users WHERE id=?", (admin_id,)).fetchone()
             if not admin or admin["role"] != "admin":
                 raise ApiError(403, "Требуется роль администратора.")
-            previous = db.execute("SELECT due FROM reporting WHERE id=1").fetchone()
+            previous = db.execute("SELECT due FROM reporting_weeks WHERE week=?", (week,)).fetchone()
             current = previous["due"] if previous else None
             if action == "reschedule":
                 if current == due:
                     return {"changed": False}
-                db.execute("INSERT INTO reporting VALUES(1,?) "
-                           "ON CONFLICT(id) DO UPDATE SET due=excluded.due", (due,))
+                db.execute("INSERT INTO reporting_weeks VALUES(?,?) "
+                           "ON CONFLICT(week) DO UPDATE SET due=excluded.due", (week, due))
                 text = (f"Срок отчётности изменён: {current} → {due}." if current
                         else f"Назначен срок отчётности: {due}.")
             else:
@@ -357,10 +404,14 @@ class Pulse:
                     text += f" Срок: {due}."
             recipients = db.execute("""
                 SELECT chats.chat FROM users LEFT JOIN chats ON chats.owner=users.id
-                WHERE users.role='manager'
-            """).fetchall()
+                WHERE users.role='manager' AND (? OR NOT EXISTS (
+                    SELECT 1 FROM report_submissions WHERE week=? AND owner=users.id
+                ))
+            """, (action == "reschedule", week)).fetchall()
 
-        text += "\nОткройте кабинет и обновите статусы задач и пилотов."
+        text += f"\nОтчётная неделя с {week}."
+        if action == "remind":
+            text += "\nПроверьте статусы и нажмите «Сдать отчёт» в кабинете."
         result = {"changed": action == "reschedule", "sent": 0, "failed": 0, "unreachable": 0}
         for recipient in recipients:
             if recipient["chat"] is None:
@@ -381,8 +432,11 @@ class Pulse:
             return
         pilots = [item for item in state["items"]
                   if item["kind"] == "pilot" and item["status"] != "Завершён"]
+        people = state["reporting"]["participants"]
+        submitted = sum(bool(person["submitted_at"]) for person in people)
+        reporting = f"Отчётность за неделю: {submitted} из {len(people)} руководителей сдали."
         if not pilots:
-            self.send(chat, "Активных пилотов сейчас нет.", button=True)
+            self.send(chat, "Активных пилотов сейчас нет.\n" + reporting, button=True)
             return
         today = self.today().date().isoformat()
         counts = {status: sum(item["status"] == status for item in pilots)
@@ -403,6 +457,7 @@ class Pulse:
             lines.append(f"{item['stage']} · до {item['due']}{overdue}")
         if len(pilots) > 8:
             lines.append(f"Ещё {len(pilots) - 8} — в Mini App.")
+        lines.extend(["", reporting])
         self.send(chat, "\n".join(lines), button=True)
 
     def bot(self, method, **payload):
@@ -528,7 +583,7 @@ class Handler(BaseHTTPRequestHandler):
                                     content_type + "; charset=utf-8")
             actions = {"/api/items": Pulse.save, "/api/items/delete": Pulse.delete_task, "/api/register": Pulse.register,
                        "/api/roles": Pulse.assign_role,
-                       "/api/reporting": Pulse.notify_reporting, "/api/export": Pulse.export}
+                       "/api/reporting": Pulse.notify_reporting, "/api/reporting/submit": Pulse.submit_report, "/api/export": Pulse.export}
             if not ((self.command == "GET" and path == "/api/state") or
                     (self.command == "POST" and path in actions)):
                 raise ApiError(404, "Страница не найдена.")
