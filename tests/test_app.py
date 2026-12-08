@@ -599,3 +599,61 @@ class PulseTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class DirectorAndAdminTest(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.pulse = app.Pulse(
+            os.path.join(self.tmp.name, "pulse.sqlite3"),
+            CONFIG,
+            "123:test",
+            "https://pulse.example.com",
+        )
+        self.pulse.send = lambda chat, text, button=False: None
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def task(self, owner="1002", **overrides):
+        body = {"kind": "task", "title": "Задача", "due": "2026-12-30", "status": "По плану"}
+        body.update(overrides)
+        return self.pulse.save(owner, body)
+
+    def test_director_can_create_and_submit(self):
+        self.pulse.assign_role("1001", {"id": "1002", "role": "director"})
+        self.task("1002")
+        state = self.pulse.state("1002")
+        self.assertTrue(any(item["title"] == "Задача" for item in state["items"]))
+        state = self.pulse.state("1002")
+        week = state["reporting"]["week"]
+        self.pulse.submit_report("1002", {
+            "week": week,
+            "notes": {
+                "done": ["A", "B", "C"],
+                "next": ["D", "E", "F"],
+            },
+        })
+        state = self.pulse.state("1002")
+        self.assertTrue(state["reporting"]["participants"][0]["submitted_at"])
+
+    def test_registration_only_allows_managers_and_directors(self):
+        with self.assertRaises(app.ApiError) as ctx:
+            self.pulse.register("1005", {"name": "Новый", "department": "Отдел", "role": "ceo"})
+        self.assertEqual(ctx.exception.status, 400)
+        with self.assertRaises(app.ApiError) as ctx:
+            self.pulse.register("1005", {"name": "Новый", "department": "Отдел", "role": "admin"})
+        self.assertEqual(ctx.exception.status, 400)
+        self.pulse.register("1005", {"name": "Новый", "department": "Отдел", "role": "director"})
+        self.assertEqual(self.pulse.state("1005")["user"]["requested_role"], "director")
+
+    def test_admin_deletes_participant_and_records(self):
+        self.task("1002")
+        self.pulse.delete_user("1001", {"id": "1002"})
+        self.assertIsNone(self.pulse.state("1002")["user"])
+        self.assertNotIn("1002", [user["id"] for user in self.pulse.state("1001")["users"]])
+
+    def test_admin_cannot_delete_self(self):
+        with self.assertRaises(app.ApiError) as ctx:
+            self.pulse.delete_user("1001", {"id": "1001"})
+        self.assertEqual(ctx.exception.status, 409)

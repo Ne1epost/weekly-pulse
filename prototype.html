@@ -418,6 +418,7 @@
   </div>
   <div class="role-switch" role="group" aria-label="Роль">
     <button data-role="manager" aria-pressed="true">Руководитель</button>
+    <button data-role="director" aria-pressed="false">Управление</button>
     <button data-role="ceo" aria-pressed="false">CEO</button>
   </div>
   <div class="skin-switch" role="group" aria-label="Визуальный стиль">
@@ -465,7 +466,7 @@
     <article class="cap"><b>Полный экран</b><p>Кнопка ⛶ разворачивает на весь экран и включает wide-режим. Если поворот не поддержан — «Повторить поворот».</p></article>
     <article class="cap"><b>Меню бота</b><p>/start и /app присылают кнопки разделов; у поля ввода есть постоянная кнопка «Пульс недели».</p></article>
     <article class="cap"><b>3+3 и черновики</b><p>Три результата и три задачи на неделю, автосохранение, срок сдачи и напоминания.</p></article>
-    <article class="cap"><b>Роли</b><p>Руководитель, CEO и администратор видят свои разделы: отчёты, дашборд, пользователи.</p></article>
+    <article class="cap"><b>Роли</b><p>Начальник отдела, начальник управления, CEO и администратор. CEO/админа назначают вручную.</p></article>
     <article class="cap"><b>Пилоты и задачи</b><p>Цели, критерии, этапы, показатель, задачи, комментарии и архив.</p></article>
     <article class="cap"><b>Календарь</b><p>Подписка .ics и добавление сроков в календарь.</p></article>
     <article class="cap"><b>Cloudflare</b><p>Версия на Workers + D1 с webhook, отдельная от текущего Python-стенда.</p></article>
@@ -542,6 +543,7 @@
     { screen: "department", label: "Отдел", role: "ceo", department: "Розница" },
     { screen: "subscribe", label: "Подписка на календарь", role: "manager" },
     { screen: "more", label: "Ещё" },
+    { screen: "status", label: "Мои статусы", role: "manager" },
     { screen: "bot", label: "Меню бота", role: "manager" },
   ];
 
@@ -567,6 +569,17 @@
         "«Требует внимания» — пилоты под риском и просроченные записи.",
       ],
       try: "<b>Попробуйте:</b> раскройте «Отчёты 3+3» и откройте пилот из блока «Требует внимания».",
+    },
+    status: {
+      tag: "Участник",
+      title: "Мои статусы — личный дашборд",
+      goal: "Руководитель и начальник управления видят свои записи не списком, а по статусам: что в работе, что под риском, что просрочено.",
+      points: [
+        "Счётчики «в работе / в риске / просрочено».",
+        "Разделы по статусам с быстрым переходом в карточку.",
+        "Отдельный блок просрочек; данные только по своим записям.",
+      ],
+      try: "<b>Попробуйте:</b> откройте «Мои статусы» и нажмите на задачу из блока «Заблокирован».",
     },
     bot: {
       tag: "Telegram",
@@ -710,7 +723,7 @@
   };
 
   const boot = new URLSearchParams(location.search).get("s");
-  if (boot && ["bot", "home", "pilots", "tasks", "subscribe", "dashboard"].includes(boot)) {
+  if (boot && ["bot", "home", "pilots", "tasks", "subscribe", "dashboard", "status"].includes(boot)) {
     state.screen = boot;
     if (boot === "dashboard") state.role = "ceo";
   }
@@ -1006,6 +1019,32 @@
       </section>`}`;
   }
 
+  function statusScreen() {
+    const items = state.items;
+    const active = items.filter((item) => item.status !== "Завершён");
+    const risk = active.filter((item) => item.status === "Заблокирован" || item.status === "Под риском");
+    const overdue = items.filter((item) => item.overdue);
+    const statuses = ["По плану", "Под риском", "Заблокирован", "Завершён"];
+    return `
+      <h1 class="h1">Мои статусы</h1>
+      <p class="sub">Неделя ${WEEK}</p>
+      <div class="stats" style="margin-top:12px">
+        <div class="stat"><b>${active.length}</b><span>в работе</span></div>
+        <div class="stat"><b>${risk.length}</b><span>в риске</span></div>
+        <div class="stat"><b>${overdue.length}</b><span>просрочено</span></div>
+      </div>
+      <div class="section-title">По статусам</div>
+      ${statuses.map((status) => {
+        const subset = items.filter((item) => item.status === status);
+        return `<div class="card">
+          <div class="row"><h2>${esc(status)}</h2><span class="hint">${subset.length}</span></div>
+          ${subset.length
+            ? subset.map((item) => `<button class="list-row" data-act="open" data-id="${item.id}"><span>${esc(item.title)}</span><span class="chev">›</span></button>`).join("")
+            : '<p class="hint">Нет записей в этом статусе.</p>'}
+        </div>`;
+      }).join("")}`;
+  }
+
   function botScreen() {
     return `
       <div class="bot-head">
@@ -1036,12 +1075,14 @@
     if (state.screen === "dashboard") return dashboardScreen();
     if (state.screen === "department") return departmentScreen();
     if (state.screen === "subscribe") return subscribeScreen();
+    if (state.screen === "status") return statusScreen();
     if (state.screen === "bot") return botScreen();
     return moreScreen();
   }
 
   function tabForScreen() {
     if (state.screen === "home") return "home";
+    if (state.screen === "status") return "more";
     if (state.screen === "pilots" || (state.screen === "item" && byId(state.selected)?.kind === "pilot")) return "pilots";
     if (state.screen === "tasks" || (state.screen === "item" && byId(state.selected)?.kind === "task")) return "tasks";
     return "more";
@@ -1065,7 +1106,8 @@
     document.querySelectorAll(".skin-switch button").forEach((button) => {
       button.setAttribute("aria-pressed", String(button.dataset.skin === state.skin));
     });
-    miniWho.textContent = (state.role === "ceo" ? "CEO" : "Начальник отдела") + " · " + (state.role === "ceo" ? DEMO.ceo.name : DEMO.manager.name);
+    const roleLabel = state.role === "ceo" ? "CEO" : state.role === "director" ? "Начальник управления" : "Начальник отдела";
+    miniWho.textContent = roleLabel + " · " + (state.role === "ceo" ? DEMO.ceo.name : DEMO.manager.name);
     miniView.innerHTML = screenHTML();
     miniView.scrollTop = 0;
     const active = tabForScreen();

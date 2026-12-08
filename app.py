@@ -21,8 +21,11 @@ ROOT = Path(__file__).resolve().parent
 STATUSES = ("По плану", "Под риском", "Заблокирован", "Завершён")
 STAGES = ("Подготовка", "Проверка", "Подведение итогов", "Завершён")
 KINDS = ("task", "pilot", "order")
-ROLES = ("manager", "ceo", "admin")
-ROLE_NAMES = {"manager": "Начальник отдела", "ceo": "CEO", "admin": "Администратор"}
+ROLES = ("manager", "director", "ceo", "admin")
+REGISTER_ROLES = ("manager", "director")
+MANAGER_ROLES = ("manager", "director")
+ROLE_NAMES = {"manager": "Начальник отдела", "director": "Начальник управления",
+              "ceo": "CEO", "admin": "Администратор"}
 KIND_NAMES = {"task": "Задача", "pilot": "Пилот", "order": "Поручение"}
 
 
@@ -190,9 +193,9 @@ class Pulse:
 
     def reporting_status(self, db, user, week):
         deadline = db.execute("SELECT due FROM reporting_weeks WHERE week=?", (week,)).fetchone()
-        scope = "users.id=?" if user["role"] == "manager" else (
-            "(users.role='manager' OR report_submissions.owner IS NOT NULL)")
-        parameters = (week, user["id"]) if user["role"] == "manager" else (week,)
+        scope = "users.id=?" if user["role"] in MANAGER_ROLES else (
+            "(users.role IN ('manager', 'director') OR report_submissions.owner IS NOT NULL)")
+        parameters = (week, user["id"]) if user["role"] in MANAGER_ROLES else (week,)
         rows = db.execute("""
             SELECT users.id, users.name, users.department, report_submissions.submitted_at,
                    chats.chat IS NOT NULL AS bot_connected
@@ -250,8 +253,8 @@ class Pulse:
         with self.db() as db:
             db.execute("BEGIN IMMEDIATE")
             user = db.execute("SELECT role FROM users WHERE id=?", (user_id,)).fetchone()
-            if not user or user["role"] != "manager":
-                raise ApiError(403, "Отчёт сдаёт начальник отдела.")
+            if not user or user["role"] not in MANAGER_ROLES:
+                raise ApiError(403, "Отчёт сдаёт руководитель.")
             prepared = self.prepare_notes(notes) if notes is not None else None
             db.execute("INSERT OR IGNORE INTO report_submissions VALUES(?,?,?)",
                        (week, user_id, now.isoformat(timespec="seconds")))
@@ -269,7 +272,7 @@ class Pulse:
         requested = body.get("role")
         if (not isinstance(name, str) or not 1 <= len(name.strip()) <= 100 or
                 not isinstance(department, str) or not 1 <= len(department.strip()) <= 120 or
-                requested not in ROLES):
+                requested not in REGISTER_ROLES):
             raise ApiError(400, "Укажите имя, подразделение и роль.")
         with self.db() as db:
             result = db.execute("INSERT OR IGNORE INTO users VALUES(?,?,?,?,NULL)",
@@ -304,6 +307,41 @@ class Pulse:
             if not result.rowcount:
                 raise ApiError(404, "Пользователь не найден.")
 
+    def delete_user(self, admin_id, body):
+        target = body.get("id")
+        if not isinstance(target, str) or not target:
+            raise ApiError(400, "Укажите участника.")
+        with self.db() as db:
+            db.execute("BEGIN IMMEDIATE")
+            admin = db.execute("SELECT role FROM users WHERE id=?", (admin_id,)).fetchone()
+            if not admin or admin["role"] != "admin":
+                raise ApiError(403, "Требуется роль администратора.")
+            if target == admin_id:
+                raise ApiError(409, "Нельзя удалить самого себя.")
+            target_row = db.execute("SELECT role FROM users WHERE id=?", (target,)).fetchone()
+            if not target_row:
+                raise ApiError(404, "Участник не найден.")
+            if target_row["role"] == "admin":
+                count = db.execute("SELECT COUNT(*) FROM users WHERE role='admin'").fetchone()[0]
+                if count <= 1:
+                    raise ApiError(409, "Нельзя удалить последнего администратора.")
+            item_ids = [row["id"] for row in db.execute("SELECT id FROM items WHERE owner=?", (target,))]
+            for item_id in item_ids:
+                db.execute("DELETE FROM history WHERE item_id=?", (item_id,))
+                db.execute("DELETE FROM comments WHERE item_id=?", (item_id,))
+                db.execute("DELETE FROM task_deletions WHERE item_id=?", (item_id,))
+                db.execute("DELETE FROM reminders WHERE item_id=?", (item_id,))
+                db.execute("DELETE FROM items WHERE id=?", (item_id,))
+            db.execute("DELETE FROM comments WHERE author_id=?", (target,))
+            db.execute("DELETE FROM report_notes WHERE owner=?", (target,))
+            db.execute("DELETE FROM report_drafts WHERE owner=?", (target,))
+            db.execute("DELETE FROM report_submissions WHERE owner=?", (target,))
+            db.execute("DELETE FROM report_reminders WHERE owner=?", (target,))
+            db.execute("DELETE FROM calendar_tokens WHERE owner=?", (target,))
+            db.execute("DELETE FROM chats WHERE owner=?", (target,))
+            db.execute("DELETE FROM users WHERE id=?", (target,))
+        return {"ok": True}
+
     def state(self, user_id):
         with self.db() as db:
             users = {row["id"]: dict(row) for row in db.execute("SELECT * FROM users")}
@@ -316,8 +354,9 @@ class Pulse:
                 FROM items LEFT JOIN task_deletions ON task_deletions.item_id=items.id
             """
             scope = {"ceo": "WHERE task_deletions.item_id IS NULL",
-                     "admin": "", "manager": "WHERE items.owner=?"}
-            parameters = (user_id,) if user["role"] == "manager" else ()
+                     "admin": "", "manager": "WHERE items.owner=?",
+                     "director": "WHERE items.owner=?"}
+            parameters = (user_id,) if user["role"] in MANAGER_ROLES else ()
             rows = db.execute(query + scope[user["role"]] + " ORDER BY items.id DESC",
                               parameters).fetchall()
             reporting = self.reporting_status(db, user, self.week_start())
@@ -360,7 +399,7 @@ class Pulse:
                   "reporting_due": reporting["due"], "reporting": reporting,
                   "today": self.today().date().isoformat()}
         if user["role"] == "ceo":
-            result["managers"] = [entry for entry in users.values() if entry["role"] == "manager"]
+            result["managers"] = [entry for entry in users.values() if entry["role"] in MANAGER_ROLES]
         if user["role"] == "admin":
             result["users"] = list(users.values())
         return result
@@ -435,7 +474,7 @@ class Pulse:
 
         if item_id is None:
             report = state.get("reporting") or {}
-            if report.get("due") and user["role"] == "manager":
+            if report.get("due") and user["role"] in MANAGER_ROLES:
                 add_event(f"pulse-report-{report['week']}", report["due"],
                           "Сдать отчёт «Пульс недели»",
                           f"Неделя с {report['week']} · 3 результата и 3 задачи")
@@ -496,12 +535,12 @@ class Pulse:
         with self.db() as db:
             db.execute("BEGIN IMMEDIATE")
             user = db.execute("SELECT role FROM users WHERE id=?", (user_id,)).fetchone()
-            if not user or user["role"] not in ("admin", "manager"):
+            if not user or user["role"] not in ("admin", "manager", "director"):
                 raise ApiError(403, "Недостаточно прав для удаления задачи.")
             item = db.execute("SELECT owner, kind FROM items WHERE id=?", (item_id,)).fetchone()
             if not item:
                 raise ApiError(404, "Задача не найдена.")
-            if user["role"] == "manager" and item["owner"] != user_id:
+            if user["role"] in MANAGER_ROLES and item["owner"] != user_id:
                 raise ApiError(403, "Можно удалять только задачи своего кабинета.")
             if item["kind"] != "task":
                 raise ApiError(400, "Удаление доступно только для задач.")
@@ -526,14 +565,14 @@ class Pulse:
         with self.db() as db:
             db.execute("BEGIN IMMEDIATE")
             user = db.execute("SELECT role FROM users WHERE id=?", (user_id,)).fetchone()
-            if not user or user["role"] not in ("manager", "ceo"):
+            if not user or user["role"] not in ("manager", "director", "ceo"):
                 raise ApiError(403, "Недостаточно прав для изменения записей.")
             role = user["role"]
             if item_id is not None:
                 row = db.execute("SELECT * FROM items WHERE id=?", (item_id,)).fetchone()
                 if not row:
                     raise ApiError(404, "Запись не найдена.")
-                if role != "manager" or row["owner"] != user_id:
+                if role not in MANAGER_ROLES or row["owner"] != user_id:
                     raise ApiError(403, "Запись доступна только её руководителю.")
                 if row["kind"] != kind:
                     raise ApiError(400, "Тип существующей записи изменить нельзя.")
@@ -543,9 +582,9 @@ class Pulse:
             elif role == "ceo" and kind == "order":
                 owner = field("ownerId", 32)
                 assigned = db.execute("SELECT role FROM users WHERE id=?", (owner,)).fetchone()
-                if not assigned or assigned["role"] != "manager":
+                if not assigned or assigned["role"] not in MANAGER_ROLES:
                     raise ApiError(400, "Выберите руководителя.")
-            elif role == "manager" and kind != "order":
+            elif role in MANAGER_ROLES and kind != "order":
                 owner = user_id
             else:
                 raise ApiError(403, "Недостаточно прав для создания записи.")
@@ -635,8 +674,8 @@ class Pulse:
         with self.db() as db:
             db.execute("BEGIN IMMEDIATE")
             user = db.execute("SELECT role FROM users WHERE id=?", (user_id,)).fetchone()
-            if not user or user["role"] != "manager":
-                raise ApiError(403, "Черновик отчёта сохраняет начальник отдела.")
+            if not user or user["role"] not in MANAGER_ROLES:
+                raise ApiError(403, "Черновик отчёта сохраняет руководитель.")
             db.execute("DELETE FROM report_drafts WHERE week=? AND owner=?", (week, user_id))
             for slot in ("done", "next"):
                 for position, text in enumerate(prepared[slot], 1):
@@ -694,7 +733,7 @@ class Pulse:
                               (item_id,)).fetchone()
             if not item:
                 raise ApiError(404, "Запись не найдена.")
-            if author["role"] == "manager" and item["owner"] != user_id:
+            if author["role"] in MANAGER_ROLES and item["owner"] != user_id:
                 raise ApiError(403, "Комментировать можно только свои записи.")
             if db.execute("SELECT 1 FROM task_deletions WHERE item_id=?", (item_id,)).fetchone():
                 raise ApiError(409, "Задача удалена.")
@@ -745,7 +784,7 @@ class Pulse:
                     text += f" Срок: {due}."
             recipients = db.execute("""
                 SELECT chats.chat FROM users LEFT JOIN chats ON chats.owner=users.id
-                WHERE users.role='manager' AND (? OR NOT EXISTS (
+                WHERE users.role IN ('manager', 'director') AND (? OR NOT EXISTS (
                     SELECT 1 FROM report_submissions WHERE week=? AND owner=users.id
                 ))
             """, (action == "reschedule", week)).fetchall()
@@ -895,7 +934,7 @@ class Pulse:
         with self.db() as db:
             rows = db.execute("""
                 SELECT items.*, chats.chat FROM items JOIN chats USING(owner)
-                JOIN users ON users.id = items.owner WHERE users.role = 'manager'
+                JOIN users ON users.id = items.owner WHERE users.role IN ('manager', 'director')
                 AND NOT EXISTS (SELECT 1 FROM task_deletions WHERE item_id=items.id)
             """).fetchall()
         for row in rows:
@@ -939,7 +978,7 @@ class Pulse:
                          -1: "Срок отчёта прошёл"}[days]
             recipients = db.execute("""
                 SELECT users.id, chats.chat FROM users JOIN chats ON chats.owner = users.id
-                WHERE users.role = 'manager' AND NOT EXISTS (
+                WHERE users.role IN ('manager', 'director') AND NOT EXISTS (
                     SELECT 1 FROM report_submissions WHERE week=? AND owner = users.id
                 )
             """, (week,)).fetchall()
@@ -1015,6 +1054,7 @@ class Handler(BaseHTTPRequestHandler):
                        "/api/reporting/draft": Pulse.save_draft,
                        "/api/register": Pulse.register,
                        "/api/roles": Pulse.assign_role,
+                       "/api/users/delete": Pulse.delete_user,
                        "/api/reporting": Pulse.notify_reporting, "/api/reporting/submit": Pulse.submit_report, "/api/export": Pulse.export}
             if not ((self.command == "GET" and path == "/api/state") or
                     (self.command == "POST" and path in actions)):
