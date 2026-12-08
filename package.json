@@ -1,0 +1,13 @@
+{
+  "name": "weekly-pulse-worker",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "worker:dev": "wrangler dev",
+    "worker:test": "node --test worker/test/*.test.mjs",
+    "worker:deploy": "wrangler deploy"
+  },
+  "devDependencies": {
+    "wrangler": "^4.0.0"
+  }
+}

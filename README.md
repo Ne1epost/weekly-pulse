@@ -16,6 +16,10 @@
 
 Скрипт проверит Python и `cloudflared`, создаст `config.local.json`, поднимет HTTPS-туннель, спросит токен бота и запустит приложение. Подробнее — [docs/DEPLOY.md](docs/DEPLOY.md).
 
+## Cloudflare Workers (спайк)
+
+Каркас Worker + D1 + webhook: [docs/WORKERS.md](docs/WORKERS.md). Пока работает авторизация, `/api/state`, регистрация и `/start`; записи, отчёты, cron и Excel — следующими этапами.
+
 ## Oracle Cloud (24/7, без переписывания)
 
 Инструкция — [docs/ORACLE.md](docs/ORACLE.md). Always Free VM, Ubuntu, Caddy, systemd; установка одной командой:
