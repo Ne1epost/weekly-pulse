@@ -15,7 +15,8 @@
   const STATUS = ["По плану", "Под риском", "Заблокирован", "Завершён"];
   const STAGES = ["Подготовка", "Проверка", "Подведение итогов", "Завершён"];
   const STAGE_SHORT = ["Подготовка", "Проверка", "Итоги", "Завершён"];
-  const ROLES = { manager: "Начальник отдела", ceo: "CEO", admin: "Администратор" };
+  const ROLES = { manager: "Начальник отдела", director: "Начальник управления",
+    ceo: "CEO", admin: "Администратор" };
   const KIND = { task: "Задача", pilot: "Пилот", order: "Поручение" };
   const KIND_PLURAL = { task: "Задачи", pilot: "Пилоты", order: "Поручения" };
   const KIND_NEW = { task: "Новая задача", pilot: "Новый пилот", order: "Новое поручение" };
@@ -425,9 +426,9 @@
       ["pilots", "Пилоты", "target"],
       ["tasks", "Задачи", "check"],
     ];
-    if (state.user.role === "ceo" || state.user.role === "admin") {
-      items.push(["dashboard", "Дашборд", "chart"]);
-    }
+    items.push(["dashboard",
+      state.user.role === "manager" || state.user.role === "director" ? "Мои статусы" : "Дашборд",
+      "chart"]);
     items.push(["more", "Ещё", "more"]);
 
     const nav = el("div");
@@ -459,7 +460,7 @@
     sidebar.append(el("div", "side-label", "Разделы"), nav);
 
     const report = el("div", "side-report");
-    if (state.user.role === "manager") {
+    if (state.user.role === "manager" || state.user.role === "director") {
       const me = state.reporting.participants[0];
       report.append(
         el("b", null, me && me.submitted_at ? "Отчёт сдан" : "Отчёт не сдан"),
@@ -718,7 +719,7 @@
   }
 
   function renderHome(root) {
-    const leader = state.user.role !== "manager";
+    const leader = ["ceo", "admin"].includes(state.user.role);
     root.classList.add("home-screen", leader ? "home-leader" : "home-manager");
     head(root, leader ? "Пульс" : "Моя неделя", { sub: "Неделя " + weekLabel(state.reporting.week) });
     if (wideMode) {
@@ -1519,6 +1520,26 @@
       form.append(save);
       form.addEventListener("submit", (event) => event.preventDefault());
       card.append(form);
+      if (user.id !== state.user.id) {
+        const actions = el("div", "user-actions");
+        actions.append(button("Удалить участника", "btn ghost danger-text", async () => {
+          const ok = await ask({
+            title: "Удалить участника?",
+            text: "Вместе с доступом удалятся его записи, комментарии, отчёты и календарь. Это необратимо.",
+            confirm: "Удалить",
+          });
+          if (!ok) return;
+          try {
+            await api("/api/users/delete", { id: user.id });
+            state = await api("/api/state");
+            toast("Участник удалён");
+            render();
+          } catch (error) {
+            toast(error.message, "error");
+          }
+        }));
+        card.append(actions);
+      }
       card.append(el("p", "hint", "Telegram ID " + user.id));
       root.append(card);
     }
@@ -1625,7 +1646,7 @@
 
   function renderDashboard(root) {
     if (state.user.role !== "ceo" && state.user.role !== "admin") {
-      go("more", { tab: "more" });
+      renderMyDashboard(root);
       return;
     }
     head(root, "Дашборд", {
@@ -1725,6 +1746,52 @@
         card.append(progress);
       }
       root.append(card);
+    }
+  }
+
+  function renderMyDashboard(root) {
+    head(root, "Мои статусы", {
+      back: () => go("more", { tab: "more" }),
+      sub: "Неделя " + weekLabel(state.reporting.week),
+    });
+    const items = state.items;
+    const active = items.filter((item) => item.status !== "Завершён");
+    const attention = active.filter((item) => item.status === "Заблокирован" || item.status === "Под риском");
+    if (!items.length) {
+      root.append(emptyBlock("Пока нет записей", "Создайте пилот или задачу — здесь появится сводка по статусам."));
+      return;
+    }
+    root.append(stats([
+      [active.length, "в работе"],
+      [attention.length, "в риске"],
+      [items.filter(isOverdue).length, "просрочено"],
+    ]));
+    sectionTitle(root, "По статусам");
+    for (const status of STATUS) {
+      const subset = items.filter((item) => item.status === status);
+      const card = el("section", "card");
+      const top = el("div", "card-head");
+      top.append(el("h2", null, status), el("span", "muted", String(subset.length)));
+      card.append(top);
+      if (!subset.length) {
+        card.append(el("p", "hint", "Нет записей в этом статусе."));
+      } else {
+        const list = el("div", "list");
+        for (const item of subset) {
+          list.append(itemCard(item, { name: "dashboard", tab: "more", back: { name: "more", tab: "more" } }));
+        }
+        card.append(list);
+      }
+      root.append(card);
+    }
+    const overdue = items.filter(isOverdue);
+    if (overdue.length) {
+      sectionTitle(root, "Просрочено");
+      const list = el("div", "list");
+      for (const item of overdue) {
+        list.append(itemCard(item, { name: "dashboard", tab: "more", back: { name: "more", tab: "more" } }));
+      }
+      root.append(list);
     }
   }
 
@@ -1868,6 +1935,10 @@
       rows.push(["Дашборд", "chart", "", () => {
         go("dashboard", { tab: "more", back: { name: "more", tab: "more" } });
       }]);
+    } else {
+      rows.push(["Мои статусы", "chart", "", () => {
+        go("dashboard", { tab: "more", back: { name: "more", tab: "more" } });
+      }]);
     }
     rows.push(["Поручения", "order", orders ? String(orders) : "", () => {
       query = "";
@@ -1960,13 +2031,14 @@
     placeholder.value = "";
     placeholder.textContent = "Выберите роль";
     role.append(placeholder);
-    for (const [key, label] of Object.entries(ROLES)) {
+    for (const key of ["manager", "director"]) {
       const option = document.createElement("option");
       option.value = key;
-      option.textContent = label;
+      option.textContent = ROLES[key];
       role.append(option);
     }
     field(form, "Желаемая роль", role, true);
+    form.append(el("p", "hint", "CEO и администратора назначает администратор в разделе «Пользователи»."));
 
     const submit = button("Отправить заявку", "btn block");
     submit.type = "submit";

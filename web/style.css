@@ -565,3 +565,6 @@ body.wide .home-leader .pulse-card { display: none; }
 .wb-suggest-row small { color: var(--muted); font-size: 11px; }
 
 .btn[hidden] { display: none; }
+
+.user-actions { display: flex; justify-content: flex-end; margin-top: 8px; }
+.btn.danger-text { color: var(--danger); }
