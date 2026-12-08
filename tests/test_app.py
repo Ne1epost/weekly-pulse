@@ -555,6 +555,34 @@ class PulseTest(unittest.TestCase):
         self.assertIn("Сдать отчёт", payload)
         self.assertIn("pulse-report-", payload)
 
+    def test_calendar_subscription_token(self):
+        result = self.pulse.calendar_token("1002")
+        self.assertTrue(result["url"].startswith("https://pulse.example.com/calendar/"))
+        self.assertTrue(result["url"].endswith(".ics"))
+        feed = self.pulse.calendar_by_token(result["token"])
+        self.assertTrue(feed.startswith("BEGIN:VCALENDAR"))
+        self.assertIn("X-WR-CALNAME", feed)
+
+    def test_calendar_token_regeneration_invalidates_old(self):
+        first = self.pulse.calendar_token("1002")
+        second = self.pulse.calendar_token("1002")
+        self.assertNotEqual(first["token"], second["token"])
+        with self.assertRaises(app.ApiError) as ctx:
+            self.pulse.calendar_by_token(first["token"])
+        self.assertEqual(ctx.exception.status, 404)
+        self.assertTrue(self.pulse.calendar_by_token(second["token"]).startswith("BEGIN:VCALENDAR"))
+
+    def test_calendar_token_requires_role(self):
+        self.pulse.register("1005", {"name": "Без роли", "department": "Отдел", "role": "manager"})
+        with self.assertRaises(app.ApiError) as ctx:
+            self.pulse.calendar_token("1005")
+        self.assertEqual(ctx.exception.status, 403)
+
+    def test_calendar_feed_by_unknown_token(self):
+        with self.assertRaises(app.ApiError) as ctx:
+            self.pulse.calendar_by_token("x" * 32)
+        self.assertEqual(ctx.exception.status, 404)
+
     def test_calendar_requires_confirmed_role(self):
         self.pulse.register("1005", {"name": "Без роли", "department": "Отдел", "role": "manager"})
         with self.assertRaises(app.ApiError) as ctx:
