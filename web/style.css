@@ -634,3 +634,55 @@ body.wide .home-leader .pulse-card { display: none; }
   }
   body.wide .wb-add::after { content: "＋"; font-size: 19px; line-height: 1; }
 }
+
+/* разворот интерфейса в портрете: Telegram/iOS не умеет lockOrientation */
+.app-stage { display: contents; }
+body.stage-rotate { overflow: hidden; }
+body.stage-rotate .app-stage {
+  display: block; position: fixed; top: 0; left: 100vw;
+  width: 100vh; height: 100vw;
+  transform: rotate(90deg); transform-origin: top left;
+  overflow: hidden; background: var(--bg); z-index: 10;
+}
+body.stage-rotate .content-col { margin-left: 72px !important; }
+body.stage-rotate .cta { left: 72px !important; }
+body.stage-rotate .view { padding: 12px 14px 96px; width: auto; min-width: 0; max-width: 100%; }
+body.stage-rotate .screen { width: 100%; min-width: 0; max-width: none; }
+body.stage-rotate .tabbar { display: none; }
+body.stage-rotate .side-user { display: none; }
+body.stage-rotate .side-item { min-height: 44px; }
+body.stage-rotate .home-manager {
+  display: grid; grid-template-columns: minmax(0, 1.1fr) minmax(0, .9fr);
+  gap: 12px; align-items: start;
+}
+body.stage-rotate .home-manager > .page-head,
+body.stage-rotate .home-manager > .week-strip,
+body.stage-rotate .home-manager > .kpi-grid { grid-column: 1 / -1; }
+body.stage-rotate .home-manager > .report-card { grid-column: 1; margin: 0; max-width: none; }
+body.stage-rotate .home-manager > .section-title,
+body.stage-rotate .home-manager > .list,
+body.stage-rotate .home-manager > .list-row,
+body.stage-rotate .home-manager > .empty { grid-column: 2; }
+body.stage-rotate .home-manager > .stats { display: none; }
+body.stage-rotate .kpi-grid { grid-template-columns: repeat(4, 1fr); }
+body.stage-rotate .list { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+body.stage-rotate .report-actions { grid-template-columns: 1fr 1fr; }
+
+body.stage-rotate .content-col { height: 100%; }
+body.stage-rotate .widebar { flex: none; }
+body.stage-rotate .view { flex: 1; height: auto; overflow-y: auto; overscroll-behavior: contain; }
+
+body.stage-rotate .content-col { height: 100%; min-height: 0; }
+
+body.stage-rotate .home-manager { display: block; }
+body.stage-rotate .home-manager > * { width: auto; }
+
+body.stage-rotate .screen {
+  width: calc(100vh - 100px); max-width: calc(100vh - 100px); min-width: 0;
+}
+body.stage-rotate .home-manager {
+  display: grid; grid-template-columns: minmax(0, 1.1fr) minmax(0, .9fr);
+}
+body.stage-rotate .home-manager > * { min-width: 0; }
+
+body.wide .widebar { padding-top: calc(14px + env(safe-area-inset-top)); }

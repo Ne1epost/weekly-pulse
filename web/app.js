@@ -381,13 +381,11 @@
     await lockLandscape();
     syncWide(true);
     setTimeout(() => { lockLandscape(); syncWide(); }, 400);
-    setTimeout(() => {
-      if (!isLandscape()) toast("Поверните телефон: iOS не даёт приложению повернуть экран программно");
-    }, 700);
   }
 
   async function exitWideMode() {
     forcedWide = false;
+    document.body.classList.remove("stage-rotate");
     rotate.hidden = true;
     try { await webApp?.exitFullscreen?.(); } catch { /* необязательно */ }
     try { await document.exitFullscreen?.(); } catch { /* необязательно */ }
@@ -395,10 +393,16 @@
     syncWide(true);
   }
 
+  function syncStageRotation() {
+    const shouldRotate = forcedWide && !isLandscape() && window.innerWidth < 760;
+    document.body.classList.toggle("stage-rotate", Boolean(shouldRotate));
+  }
+
   function syncWide(force = false) {
     const nextWide = computeWide() && Boolean(state?.user?.role);
     rotate.hidden = true;
     document.body.classList.toggle("wide", nextWide);
+    syncStageRotation();
     if (nextWide !== wideMode || force) {
       wideMode = nextWide;
       render();
