@@ -362,6 +362,11 @@
     return window.innerWidth >= 760 || forcedWide;
   }
 
+  async function lockLandscape() {
+    try { await webApp?.lockOrientation?.("landscape"); } catch { /* iOS может игнорировать */ }
+    try { await screen.orientation?.lock?.("landscape"); } catch { /* необязательно */ }
+  }
+
   async function enterWideMode() {
     if (!state?.user?.role) return;
     haptic();
@@ -369,14 +374,16 @@
     let fullscreen = false;
     try {
       if (webApp?.requestFullscreen) { await webApp.requestFullscreen(); fullscreen = true; }
-      if (webApp?.lockOrientation) await webApp.lockOrientation("landscape");
     } catch { /* клиент может не поддерживать */ }
     if (!fullscreen) {
       try { await document.documentElement.requestFullscreen?.(); } catch { /* необязательно */ }
-      try { await screen.orientation?.lock?.("landscape"); } catch { /* необязательно */ }
     }
+    await lockLandscape();
     syncWide(true);
-    setTimeout(() => syncWide(), 300);
+    setTimeout(() => { lockLandscape(); syncWide(); }, 400);
+    setTimeout(() => {
+      if (!isLandscape()) toast("Поверните телефон: iOS не даёт приложению повернуть экран программно");
+    }, 700);
   }
 
   async function exitWideMode() {
