@@ -49,6 +49,10 @@ class PulseTest(unittest.TestCase):
     def tearDown(self):
         self.tmp.cleanup()
 
+    def connect(self, owner, chat):
+        with self.pulse.db() as db:
+            db.execute("INSERT OR REPLACE INTO chats VALUES(?,?)", (owner, chat))
+
     def task(self, owner="1002", **overrides):
         body = {"kind": "task", "title": "Задача", "due": "2026-12-30", "status": "По плану"}
         body.update(overrides)
@@ -205,6 +209,100 @@ class PulseTest(unittest.TestCase):
         self.pulse.remind(now)
         self.assertEqual(len(self.sent), 1)
         self.assertIn("Сегодня срок", self.sent[0][1])
+        self.assertTrue(item_id)
+
+    # ── уведомления ────────────────────────────────────────────
+
+    def test_registration_notifies_admins(self):
+        self.connect("1001", 900)
+        self.pulse.register("1005", {"name": "Новый", "department": "Отдел", "role": "manager"})
+        messages = [text for chat, text in self.sent if chat == 900]
+        self.assertTrue(any("Новая заявка" in text and "Новый" in text for text in messages))
+
+    def test_new_order_notifies_manager(self):
+        self.connect("1002", 501)
+        self.pulse.save("1004", {
+            "kind": "order", "title": "Срочное поручение", "due": "2026-12-30",
+            "status": "По плану", "ownerId": "1002",
+        })
+        messages = [text for chat, text in self.sent if chat == 501]
+        self.assertTrue(any("Новое поручение" in text and "Срочное поручение" in text for text in messages))
+
+    def test_order_notification_is_not_repeated_on_update(self):
+        self.connect("1002", 501)
+        item_id = self.pulse.save("1004", {
+            "kind": "order", "title": "Поручение", "due": "2026-12-30",
+            "status": "По плану", "ownerId": "1002",
+        })
+        self.sent.clear()
+        self.pulse.save("1002", {
+            "id": item_id, "kind": "order", "title": "Поручение", "due": "2026-12-31",
+            "status": "Под риском", "note": "сдвинули срок",
+        })
+        self.assertEqual(self.sent, [])
+
+    def test_order_without_chat_sends_nothing(self):
+        self.pulse.save("1004", {
+            "kind": "order", "title": "Без чата", "due": "2026-12-30",
+            "status": "По плану", "ownerId": "1003",
+        })
+        self.assertEqual(self.sent, [])
+
+    def test_report_reminders_are_deduplicated(self):
+        week = self.pulse.week_start()
+        today = self.pulse.today().date()
+        with self.pulse.db() as db:
+            db.execute("INSERT OR REPLACE INTO reporting_weeks VALUES(?,?)", (week, today.isoformat()))
+        self.connect("1002", 501)
+        self.connect("1003", 502)
+        now = self.pulse.today().replace(hour=10, minute=0, second=0, microsecond=0)
+        self.pulse.remind(now)
+        self.pulse.remind(now)
+        messages = [(chat, text) for chat, text in self.sent if "Срок отчётности" in text]
+        self.assertEqual(len(messages), 2)
+        self.assertEqual({chat for chat, _ in messages}, {501, 502})
+
+    def test_report_reminder_skips_submitted(self):
+        week = self.pulse.week_start()
+        today = self.pulse.today().date()
+        with self.pulse.db() as db:
+            db.execute("INSERT OR REPLACE INTO reporting_weeks VALUES(?,?)", (week, today.isoformat()))
+        self.connect("1002", 501)
+        self.connect("1003", 502)
+        self.pulse.submit_report("1003", {"week": week})
+        now = self.pulse.today().replace(hour=10, minute=0, second=0, microsecond=0)
+        self.pulse.remind(now)
+        self.assertEqual([chat for chat, _ in self.sent], [501])
+
+    def test_reschedule_clears_report_reminders(self):
+        from datetime import timedelta
+        week = self.pulse.week_start()
+        today = self.pulse.today().date()
+        with self.pulse.db() as db:
+            db.execute("INSERT OR REPLACE INTO reporting_weeks VALUES(?,?)", (week, today.isoformat()))
+        self.connect("1002", 501)
+        now = self.pulse.today().replace(hour=10, minute=0, second=0, microsecond=0)
+        self.pulse.remind(now)
+        self.pulse.notify_reporting("1001", {
+            "action": "reschedule", "due": (today + timedelta(days=1)).isoformat(), "week": week,
+        })
+        with self.pulse.db() as db:
+            count = db.execute("SELECT COUNT(*) FROM report_reminders WHERE week=?", (week,)).fetchone()[0]
+        self.assertEqual(count, 0)
+
+    def test_notification_failure_does_not_break_requests(self):
+        self.connect("1001", 900)
+        self.connect("1002", 501)
+
+        def boom(*args, **kwargs):
+            raise RuntimeError("no network")
+
+        self.pulse.send = boom
+        self.pulse.register("1005", {"name": "Новый", "department": "Отдел", "role": "manager"})
+        item_id = self.pulse.save("1004", {
+            "kind": "order", "title": "Поручение", "due": "2026-12-30",
+            "status": "По плану", "ownerId": "1002",
+        })
         self.assertTrue(item_id)
 
     # ── экспорт ────────────────────────────────────────────────

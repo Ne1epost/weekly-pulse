@@ -21,6 +21,7 @@ STATUSES = ("По плану", "Под риском", "Заблокирован"
 STAGES = ("Подготовка", "Проверка", "Подведение итогов", "Завершён")
 KINDS = ("task", "pilot", "order")
 ROLES = ("manager", "ceo", "admin")
+ROLE_NAMES = {"manager": "Начальник отдела", "ceo": "CEO", "admin": "Администратор"}
 
 
 class ApiError(Exception):
@@ -92,6 +93,10 @@ class Pulse:
                     item_id INTEGER NOT NULL, due TEXT NOT NULL, milestone TEXT NOT NULL,
                     PRIMARY KEY (item_id, due, milestone)
                 );
+                CREATE TABLE IF NOT EXISTS report_reminders (
+                    week TEXT NOT NULL, owner TEXT NOT NULL, milestone TEXT NOT NULL, at TEXT NOT NULL,
+                    PRIMARY KEY (week, owner, milestone)
+                );
             """)
 
             for uid, entry in config.get("users", {}).items():
@@ -122,6 +127,21 @@ class Pulse:
     def week_start(self, now=None):
         day = (now or self.today()).date()
         return (day - timedelta(days=day.weekday())).isoformat()
+
+    def chat_for(self, owner):
+        with self.db() as db:
+            row = db.execute("SELECT chat FROM chats WHERE owner=?", (owner,)).fetchone()
+        return row["chat"] if row else None
+
+    def notify(self, chat, text):
+        if chat is None:
+            return False
+        try:
+            self.send(chat, text, button=True)
+            return True
+        except Exception as error:
+            logging.warning("Ошибка уведомления (%s)", type(error).__name__)
+            return False
 
     def reporting_status(self, db, user, week):
         deadline = db.execute("SELECT due FROM reporting_weeks WHERE week=?", (week,)).fetchone()
@@ -164,6 +184,15 @@ class Pulse:
                                 (user_id, name.strip(), department.strip(), requested))
             if not result.rowcount:
                 raise ApiError(409, "Профиль уже зарегистрирован.")
+            admins = db.execute("""
+                SELECT chats.chat FROM users JOIN chats ON chats.owner = users.id
+                WHERE users.role = 'admin'
+            """).fetchall()
+        label = ROLE_NAMES.get(requested, requested)
+        for admin in admins:
+            self.notify(admin["chat"],
+                        f"🆕 Новая заявка на доступ\n{name.strip()} · {department.strip()}\n"
+                        f"Просит роль: {label}.\nПодтвердите в «Ещё» → «Пользователи».")
 
     def assign_role(self, admin_id, body):
         target = body.get("id")
@@ -304,6 +333,7 @@ class Pulse:
                 raise ApiError(400, "Заполните обязательные поля и проверьте длину текста.")
             return value.strip()
 
+        created_order = False
         with self.db() as db:
             db.execute("BEGIN IMMEDIATE")
             user = db.execute("SELECT role FROM users WHERE id=?", (user_id,)).fetchone()
@@ -360,12 +390,17 @@ class Pulse:
             if item_id is None:
                 item_id = db.execute("INSERT INTO items(owner, kind, payload) VALUES(?,?,?)",
                                      (owner, kind, encoded)).lastrowid
+                created_order = role == "ceo" and kind == "order"
             elif row["payload"] == encoded:
                 return item_id
             else:
                 db.execute("UPDATE items SET payload=? WHERE id=?", (encoded, item_id))
             db.execute("INSERT INTO history(item_id, at, payload) VALUES(?,?,?)",
                        (item_id, self.today().isoformat(timespec="seconds"), encoded))
+        if created_order:
+            self.notify(self.chat_for(owner),
+                        f"📋 Новое поручение\n{payload['title']}\nСрок: {payload['due']}.\n"
+                        "Откройте «Пульс недели» → «Ещё» → «Поручения».")
         return item_id
 
     def notify_reporting(self, admin_id, body):
@@ -395,6 +430,7 @@ class Pulse:
                     return {"changed": False}
                 db.execute("INSERT INTO reporting_weeks VALUES(?,?) "
                            "ON CONFLICT(week) DO UPDATE SET due=excluded.due", (week, due))
+                db.execute("DELETE FROM report_reminders WHERE week=?", (week,))
                 text = (f"Срок отчётности изменён: {current} → {due}." if current
                         else f"Назначен срок отчётности: {due}.")
             else:
@@ -544,6 +580,37 @@ class Pulse:
             except Exception as error:
                 logging.warning("Ошибка напоминания для записи %s (%s)",
                                 row["id"], type(error).__name__)
+        self.remind_reports(now)
+
+    def remind_reports(self, now):
+        week = self.week_start(now)
+        with self.db() as db:
+            row = db.execute("SELECT due FROM reporting_weeks WHERE week=?", (week,)).fetchone()
+            if not row:
+                return
+            due = date.fromisoformat(row["due"])
+            days = (due - now.date()).days
+            if days > 1 or days < -1:
+                return
+            milestone = {1: "Завтра срок отчёта", 0: "Сегодня срок отчёта",
+                         -1: "Срок отчёта прошёл"}[days]
+            recipients = db.execute("""
+                SELECT users.id, chats.chat FROM users JOIN chats ON chats.owner = users.id
+                WHERE users.role = 'manager' AND NOT EXISTS (
+                    SELECT 1 FROM report_submissions WHERE week=? AND owner = users.id
+                )
+            """, (week,)).fetchall()
+            pending = []
+            for person in recipients:
+                inserted = db.execute(
+                    "INSERT OR IGNORE INTO report_reminders VALUES(?,?,?,?)",
+                    (week, person["id"], milestone, now.isoformat(timespec="seconds")),
+                )
+                if inserted.rowcount:
+                    pending.append(person["chat"])
+        for chat in pending:
+            self.notify(chat, f"📊 {milestone}\nСрок отчётности: {row['due']}.\n"
+                              "Проверьте задачи и пилоты и нажмите «Сдать отчёт» в приложении.")
 
     def scheduler(self):
         while True:
