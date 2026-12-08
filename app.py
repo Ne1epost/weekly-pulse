@@ -3,6 +3,7 @@ import hmac
 import json
 import logging
 import os
+import secrets
 import sqlite3
 import threading
 import time
@@ -124,6 +125,10 @@ class Pulse:
                     week TEXT NOT NULL, owner TEXT NOT NULL, slot TEXT NOT NULL,
                     position INTEGER NOT NULL, text TEXT NOT NULL,
                     PRIMARY KEY (week, owner, slot, position)
+                );
+                CREATE TABLE IF NOT EXISTS calendar_tokens (
+                    token TEXT PRIMARY KEY, owner TEXT NOT NULL REFERENCES users(id),
+                    created_at TEXT NOT NULL
                 );
                 CREATE TABLE IF NOT EXISTS comments (
                     id INTEGER PRIMARY KEY, item_id INTEGER NOT NULL REFERENCES items(id),
@@ -360,6 +365,27 @@ class Pulse:
             result["users"] = list(users.values())
         return result
 
+    def calendar_token(self, user_id, body=None):
+        with self.db() as db:
+            user = db.execute("SELECT role FROM users WHERE id=?", (user_id,)).fetchone()
+            if not user or user["role"] not in ROLES:
+                raise ApiError(403, "Требуется подтверждённая роль.")
+            token = secrets.token_urlsafe(24)
+            db.execute("DELETE FROM calendar_tokens WHERE owner=?", (user_id,))
+            db.execute("INSERT INTO calendar_tokens VALUES(?,?,?)",
+                       (token, user_id, self.today().isoformat(timespec="seconds")))
+        return {"url": f"{self.url}/calendar/{token}.ics", "token": token}
+
+    def calendar_by_token(self, token):
+        if not isinstance(token, str) or len(token) < 20:
+            raise ApiError(404, "Календарь не найден.")
+        with self.db() as db:
+            row = db.execute("SELECT owner FROM calendar_tokens WHERE token=?",
+                             (token,)).fetchone()
+        if not row:
+            raise ApiError(404, "Календарь не найден.")
+        return self.calendar(row["owner"])
+
     def calendar(self, user_id, item_id=None):
         state = self.state(user_id)
         user = state["user"]
@@ -415,7 +441,7 @@ class Pulse:
                           f"Неделя с {report['week']} · 3 результата и 3 задачи")
 
         lines = ["BEGIN:VCALENDAR", "VERSION:2.0", "PRODID:-//Weekly Pulse//RU",
-                 "CALSCALE:GREGORIAN"]
+                 "CALSCALE:GREGORIAN", "METHOD:PUBLISH", "X-WR-CALNAME:Пульс недели"]
         for event in events:
             lines.extend(event)
         lines.append("END:VCALENDAR")
@@ -929,6 +955,11 @@ class Handler(BaseHTTPRequestHandler):
                 name, content_type = files[path]
                 return self.respond(200, (ROOT / "web" / name).read_bytes(),
                                     content_type + "; charset=utf-8")
+            if (self.command == "GET" and path.startswith("/calendar/")
+                    and path.endswith(".ics")):
+                token = path[len("/calendar/"):-4]
+                payload = self.server.pulse.calendar_by_token(token)
+                return self.respond(200, payload, "text/calendar; charset=utf-8")
             if self.command == "GET" and path == "/api/calendar":
                 pulse = self.server.pulse
                 user_id = telegram(self.headers.get("X-Telegram-Init-Data", ""),
@@ -940,6 +971,7 @@ class Handler(BaseHTTPRequestHandler):
                                     attachment="weekly-pulse.ics")
             actions = {"/api/items": Pulse.save, "/api/items/delete": Pulse.delete_task,
                        "/api/comments": Pulse.add_comment,
+                       "/api/calendar/token": Pulse.calendar_token,
                        "/api/comments/edit": Pulse.edit_comment,
                        "/api/comments/delete": Pulse.delete_comment,
                        "/api/reporting/draft": Pulse.save_draft,

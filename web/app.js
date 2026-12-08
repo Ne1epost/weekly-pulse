@@ -38,6 +38,7 @@
   let dueFilter = "all";
   let showDone = false;
   let busy = false;
+  let calendarUrl = null;
 
   const THEME_KEY = "pulse-theme-v2";
   let themeChoice = "auto";
@@ -358,7 +359,7 @@
     const root = el("div", "screen");
     view.replaceChildren(root);
 
-    const deep = ["detail", "edit", "users", "archive", "export", "dashboard", "department"].includes(route.name)
+    const deep = ["detail", "edit", "users", "archive", "export", "dashboard", "department", "subscribe"].includes(route.name)
       || (route.name === "list" && Boolean(route.back));
     if (webApp?.BackButton) {
       if (deep) webApp.BackButton.show(); else webApp.BackButton.hide();
@@ -374,6 +375,7 @@
     else if (route.name === "export") renderExport(root);
     else if (route.name === "dashboard") renderDashboard(root);
     else if (route.name === "department") renderDepartment(root, route.dept);
+    else if (route.name === "subscribe") renderSubscribe(root);
     else renderHome(root);
 
     window.scrollTo(0, 0);
@@ -1434,6 +1436,70 @@
     });
   }
 
+  function renderSubscribe(root) {
+    head(root, "Календарь", {
+      back: () => go("more", { tab: "more" }),
+      sub: "Подписка на сроки",
+    });
+    const card = el("section", "card");
+    card.append(el("p", null, "Подключите календарь к «Пульсу недели»: сроки задач и пилотов, а также сдача отчёта будут обновляться автоматически."));
+    if (!calendarUrl) {
+      card.append(button("Получить ссылку на календарь", "btn block", async () => {
+        try {
+          const result = await api("/api/calendar/token", {});
+          calendarUrl = result.url;
+          render();
+          toast("Ссылка готова");
+        } catch (error) {
+          toast(error.message, "error");
+        }
+      }));
+    } else {
+      const input = document.createElement("input");
+      input.id = "calUrl";
+      input.className = "cal-url";
+      input.readOnly = true;
+      input.value = calendarUrl;
+      input.setAttribute("aria-label", "Ссылка для подписки");
+      card.append(input);
+      const actions = el("div", "cal-actions");
+      actions.append(button("Скопировать", "btn ghost", copyCalendarLink));
+      actions.append(button("Обновить ссылку", "btn text", async () => {
+        try {
+          const result = await api("/api/calendar/token", {});
+          calendarUrl = result.url;
+          render();
+          toast("Ссылка обновлена");
+        } catch (error) {
+          toast(error.message, "error");
+        }
+      }));
+      card.append(actions);
+      card.append(el("p", "hint", "Ссылка — секрет: кто её получил, видит ваши сроки. Обновление отключает старую ссылку."));
+    }
+    root.append(card);
+    root.append(button("Скачать .ics сейчас", "btn ghost block", () => {
+      downloadCalendar().catch((error) => toast(error.message, "error"));
+    }));
+  }
+
+  async function copyCalendarLink() {
+    if (!calendarUrl) return;
+    try {
+      await navigator.clipboard.writeText(calendarUrl);
+      toast("Ссылка скопирована");
+    } catch {
+      const input = document.getElementById("calUrl");
+      if (input) {
+        input.select();
+        document.execCommand("copy");
+        toast("Ссылка скопирована");
+      } else {
+        toast("Не удалось скопировать", "error");
+      }
+    }
+  }
+
   function renderMore(root) {
     head(root, "Ещё");
     const role = state.user.role;
@@ -1464,8 +1530,11 @@
     rows.push(["Экспорт", "export", "", () => {
       go("export", { tab: "more", back: { name: "more", tab: "more" } });
     }]);
-    rows.push(["Календарь", "calendar", "", () => {
+    rows.push(["Скачать календарь", "calendar", "", () => {
       downloadCalendar().catch((error) => toast(error.message, "error"));
+    }]);
+    rows.push(["Подписка на календарь", "calendar", "", () => {
+      go("subscribe", { tab: "more", back: { name: "more", tab: "more" } });
     }]);
 
     for (const [label, iconName, count, action] of rows) {
