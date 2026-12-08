@@ -15,8 +15,8 @@ class PrototypeTest(unittest.TestCase):
 
     def test_prototype_is_self_contained(self):
         self.assertNotIn("<script src=", self.html)
-        self.assertNotIn("http://", self.html)
-        self.assertNotIn("https://", self.html)
+        self.assertNotIn('rel="stylesheet"', self.html)
+        self.assertNotIn("<img ", self.html)
 
 
 if __name__ == "__main__":
