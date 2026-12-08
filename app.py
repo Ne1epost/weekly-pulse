@@ -860,7 +860,8 @@ class Pulse:
             rows.append([self.app_button("📈 Дашборд", "dashboard"), self.app_button("🎯 Пилоты", "pilots")])
         else:
             rows.append([self.app_button("✍️ Сдать отчёт", "report"), self.app_button("🎯 Пилоты", "pilots")])
-        rows.append([self.app_button("📌 Задачи", "tasks"), self.app_button("📅 Календарь", "subscribe")])
+        rows.append([self.app_button("📌 Задачи", "tasks"), self.app_button("📋 Поручения", "orders")])
+        rows.append([self.app_button("📅 Календарь", "subscribe")])
         return {"inline_keyboard": rows}
 
     def set_chat_menu(self, chat_id):

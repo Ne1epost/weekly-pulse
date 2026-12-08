@@ -398,6 +398,10 @@
       { title: "Подготовить регламент", status: 2, dept: "Розница", due: "5 дек", pilot: "—" },
       { title: "Онбординг новых продавцов", status: 0, dept: "Малый бизнес", due: "15 дек", pilot: "Найм 5 продавцов" },
     ],
+    orders: [
+      { title: "Показать план пилота к пятнице", status: 0, dept: "Розница", due: "11 дек", owner: "Мария" },
+      { title: "Согласовать бюджет отчётности", status: 1, dept: "Малый бизнес", due: "13 дек", owner: "Олег" },
+    ],
     departments: [
       { name: "Розница", pilots: 1, risk: 1, overdue: 1, submitted: 1, managers: 1, color: "#F2B45C" },
       { name: "Малый бизнес", pilots: 1, risk: 0, overdue: 0, submitted: 0, managers: 1, color: "#6FE3D2" },
@@ -452,6 +456,7 @@
         ${navButton("week", "Неделя")}
         ${navButton("pilots", "Пилоты", "2")}
         ${navButton("tasks", "Задачи", "4")}
+        ${navButton("orders", "Поручения", "2")}
         ${navButton("reports", "Отчёты", "", true)}
         ${navButton("archive", "Архив")}
       </nav>
@@ -474,6 +479,7 @@
       week: ["Неделя", "Отчётность · неделя " + WEEK],
       pilots: ["Пилоты", "2 активных · 1 в риске"],
       tasks: ["Задачи", "4 активных · 1 просрочена"],
+      orders: ["Поручения", "2 активных"],
       reports: ["Отчёты", "Сдали 1 из 2 руководителей"],
       archive: ["Архив", "удалённые задачи"],
     };
@@ -593,6 +599,16 @@
       </button>`).join("")}</div>`;
   }
 
+  function ordersContent() {
+    return `<div class="table">${DATA.orders.map((order) => `
+      <button class="trow" data-act="task">
+        <span>${esc(order.title)}<br><span class="muted">${esc(order.owner)}</span></span>
+        <span class="status s${order.status}">${statusName(order.status)}</span>
+        <span class="muted">${esc(order.dept)}</span>
+        <span class="muted">до ${esc(order.due)}</span>
+      </button>`).join("")}</div>`;
+  }
+
   function reportsContent() {
     return `<div class="cols">
         ${reportPanel()}
@@ -627,6 +643,7 @@
       dashboard: dashboardContent,
       pilots: pilotsContent,
       tasks: tasksContent,
+      orders: ordersContent,
       reports: reportsContent,
       week: weekContent,
       archive: () => '<div class="empty">Архив удалённых задач — в полной версии приложения.</div>',

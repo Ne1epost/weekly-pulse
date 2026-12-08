@@ -248,7 +248,8 @@ function startKeyboard(origin, role) {
   } else {
     rows.push([appButton(origin, "✍️ Сдать отчёт", "report"), appButton(origin, "🎯 Пилоты", "pilots")]);
   }
-  rows.push([appButton(origin, "📌 Задачи", "tasks"), appButton(origin, "📅 Календарь", "subscribe")]);
+  rows.push([appButton(origin, "📌 Задачи", "tasks"), appButton(origin, "📋 Поручения", "orders")]);
+  rows.push([appButton(origin, "📅 Календарь", "subscribe")]);
   return { inline_keyboard: rows };
 }
 
