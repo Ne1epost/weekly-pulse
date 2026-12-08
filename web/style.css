@@ -298,3 +298,5 @@ details.card[open] summary { margin-bottom: 12px; }
 .list-row svg { width: 20px; height: 20px; flex: none; color: var(--muted); }
 .stat span { font-size: 11px; white-space: nowrap; }
 .toast[data-kind="error"] { background: var(--danger); color: #fff; }
+
+.list + .list-row { margin-top: 10px; }

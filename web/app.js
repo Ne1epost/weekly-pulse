@@ -325,7 +325,8 @@
     const root = el("div", "screen");
     view.replaceChildren(root);
 
-    const deep = ["detail", "edit", "users", "archive", "export"].includes(route.name);
+    const deep = ["detail", "edit", "users", "archive", "export"].includes(route.name)
+      || (route.name === "list" && Boolean(route.back));
     if (webApp?.BackButton) {
       if (deep) webApp.BackButton.show(); else webApp.BackButton.hide();
     }
@@ -397,6 +398,7 @@
     const blocked = active.filter((item) => item.status === "Заблокирован").length;
     root.append(stats([[overdue, "просрочено"], [week, "на неделе"], [blocked, "заблокировано"]]));
 
+    const orders = state.items.filter((item) => item.kind === "order");
     const attention = active
       .filter((item) => isOverdue(item) || item.status === "Заблокирован" || item.status === "Под риском")
       .sort(attentionSort)
@@ -404,13 +406,20 @@
     if (attention.length) {
       sectionTitle(root, "Требует внимания");
       root.append(itemList(attention, { name: "home", tab: "home" }));
-    } else if (!active.length) {
+    } else if (!active.length && !orders.length) {
       root.append(emptyBlock(
         "Пока нет записей",
         "Заведите пилот или задачу — они появятся на этой неделе.",
         "Создать пилот",
         () => openEditor("pilot", null, { name: "home", tab: "home" }),
       ));
+    }
+    if (orders.length) {
+      const row = el("button", "list-row");
+      row.type = "button";
+      row.append(icon("order"), el("span", null, "Поручения"), el("span", "count", orders.length), el("span", "chev", "›"));
+      row.onclick = () => go("list", { kind: "order", tab: "more", back: { name: "home", tab: "home" } });
+      root.append(row);
     }
   }
 
@@ -537,6 +546,7 @@
     const doneWord = done.length === 1 ? "завершён" : "завершено";
     head(root, KIND_PLURAL[kind], {
       sub: all.length ? active.length + " " + activeWord + " · " + done.length + " " + doneWord : "",
+      back: route.back ? () => { route = route.back; render(); } : undefined,
     });
 
     if (canCreate) {
