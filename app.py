@@ -1013,14 +1013,42 @@ class Handler(BaseHTTPRequestHandler):
     do_POST = handle_request
 
 
+def load_config(path=None, users_json=None):
+    config_path = Path(path) if path else ROOT / "config.local.json"
+    if config_path.exists():
+        config = json.loads(config_path.read_text(encoding="utf-8"))
+    else:
+        config = {"timezone": "Europe/Moscow", "users": {}}
+    config.setdefault("timezone", "Europe/Moscow")
+    config.setdefault("users", {})
+    raw = users_json if users_json is not None else os.environ.get("PULSE_USERS", "")
+    if raw and raw.strip():
+        extra = json.loads(raw)
+        if not isinstance(extra, dict):
+            raise ValueError("PULSE_USERS должен быть JSON-объектом")
+        config["users"].update(extra)
+    return config
+
+
+def webapp_url(env=None):
+    env = env or os.environ
+    url = (env.get("WEBAPP_URL") or "").rstrip("/")
+    if not url and env.get("FLY_APP_NAME"):
+        url = f"https://{env['FLY_APP_NAME']}.fly.dev"
+    return url
+
+
 def main():
-    config = json.loads(Path(os.environ.get("PULSE_CONFIG", ROOT / "config.local.json")).read_text())
-    url = os.environ["WEBAPP_URL"].rstrip("/")
+    config = load_config(os.environ.get("PULSE_CONFIG"), os.environ.get("PULSE_USERS"))
+    url = webapp_url(os.environ)
     parsed = urlsplit(url)
-    if parsed.scheme != "https" or not parsed.hostname or parsed.path or parsed.query or parsed.fragment:
+    if not url or parsed.scheme != "https" or not parsed.hostname or parsed.path or parsed.query or parsed.fragment:
         raise SystemExit("WEBAPP_URL должен содержать HTTPS-адрес приложения в корне домена.")
+    token = os.environ.get("BOT_TOKEN", "")
+    if not token:
+        raise SystemExit("BOT_TOKEN не задан.")
     pulse = Pulse(os.environ.get("PULSE_DB", ROOT / "pulse.sqlite3"), config,
-                  os.environ["BOT_TOKEN"], url)
+                  token, url)
     server = ThreadingHTTPServer((os.environ.get("HOST", "127.0.0.1"),
                                   int(os.environ.get("PORT", "8080"))), Handler)
     server.pulse = pulse
