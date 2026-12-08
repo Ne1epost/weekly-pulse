@@ -46,7 +46,6 @@
   let busy = false;
   let calendarUrl = null;
   let forcedWide = false;
-  let manualWide = false;
   let wideMode = false;
 
   const THEME_KEY = "pulse-theme-v2";
@@ -360,7 +359,7 @@
   }
 
   function computeWide() {
-    return window.innerWidth >= 900 || (forcedWide && (manualWide || isLandscape()));
+    return window.innerWidth >= 900 || (forcedWide && isLandscape());
   }
 
   let orientationTimer = null;
@@ -377,7 +376,6 @@
     if (!state?.user?.role) return;
     haptic();
     forcedWide = true;
-    manualWide = false;
     let fullscreen = false;
     try {
       if (webApp?.requestFullscreen) { await webApp.requestFullscreen(); fullscreen = true; }
@@ -394,7 +392,6 @@
 
   async function exitWideMode() {
     forcedWide = false;
-    manualWide = false;
     clearInterval(orientationTimer);
     rotate.hidden = true;
     try { await webApp?.exitFullscreen?.(); } catch { /* необязательно */ }
@@ -405,7 +402,7 @@
 
   function syncWide(force = false) {
     const nextWide = computeWide() && Boolean(state?.user?.role);
-    rotate.hidden = !(forcedWide && !manualWide && !isLandscape());
+    rotate.hidden = !(forcedWide && !isLandscape());
     document.body.classList.toggle("wide", nextWide);
     if (nextWide !== wideMode || force) {
       wideMode = nextWide;
@@ -2151,9 +2148,11 @@
 
   wideBtn?.addEventListener("click", enterWideMode);
   document.getElementById("rotateCancel")?.addEventListener("click", exitWideMode);
-  document.getElementById("rotateWide")?.addEventListener("click", () => {
-    manualWide = true;
-    syncWide(true);
+  document.getElementById("rotateRetry")?.addEventListener("click", async () => {
+    try { await webApp?.lockOrientation?.("landscape"); } catch { /* необязательно */ }
+    try { await screen.orientation?.lock?.("landscape"); } catch { /* необязательно */ }
+    toast("Поверните телефон горизонтально");
+    setTimeout(() => syncWide(true), 300);
   });
   window.addEventListener("resize", () => syncWide());
   window.addEventListener("orientationchange", () => setTimeout(() => syncWide(), 250));
