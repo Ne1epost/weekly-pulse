@@ -354,24 +354,14 @@
   /* ── screens ── */
 
   function isLandscape() {
-    if (window.innerWidth >= 900) return true;
+    if (window.innerWidth >= 760) return true;
     const type = String(screen.orientation?.type || "");
     const angle = Number(screen.orientation?.angle || window.orientation || 0);
     return window.innerWidth > window.innerHeight || type.startsWith("landscape") || Math.abs(angle) === 90;
   }
 
   function computeWide() {
-    return window.innerWidth >= 900 || (forcedWide && isLandscape());
-  }
-
-  let orientationTimer = null;
-
-  function watchOrientation() {
-    clearInterval(orientationTimer);
-    orientationTimer = setInterval(() => {
-      if (!forcedWide) { clearInterval(orientationTimer); return; }
-      syncWide();
-    }, 400);
+    return window.innerWidth >= 760 || forcedWide;
   }
 
   async function enterWideMode() {
@@ -389,12 +379,10 @@
     }
     syncWide(true);
     setTimeout(() => syncWide(), 300);
-    watchOrientation();
   }
 
   async function exitWideMode() {
     forcedWide = false;
-    clearInterval(orientationTimer);
     rotate.hidden = true;
     try { await webApp?.exitFullscreen?.(); } catch { /* необязательно */ }
     try { await document.exitFullscreen?.(); } catch { /* необязательно */ }
@@ -404,7 +392,7 @@
 
   function syncWide(force = false) {
     const nextWide = computeWide() && Boolean(state?.user?.role);
-    rotate.hidden = !(forcedWide && !isLandscape());
+    rotate.hidden = true;
     document.body.classList.toggle("wide", nextWide);
     if (nextWide !== wideMode || force) {
       wideMode = nextWide;
@@ -441,6 +429,8 @@
         ? route.name === "dashboard" || route.name === "department"
         : key === activeTab;
       if (isActive) item.setAttribute("aria-current", "page");
+      item.title = label;
+      item.setAttribute("aria-label", label);
       item.append(icon(iconName), el("span", null, label));
       if (key === "pilots") {
         const count = state.items.filter((entry) => entry.kind === "pilot" && entry.status !== "Завершён").length;
@@ -2196,7 +2186,6 @@
   webApp?.onEvent?.("fullscreenChanged", () => {
     if (webApp?.isFullscreen || !forcedWide) return;
     forcedWide = false;
-    clearInterval(orientationTimer);
     syncWide(true);
   });
   webApp?.BackButton?.onClick(back);
