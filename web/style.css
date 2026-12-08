@@ -686,3 +686,12 @@ body.stage-rotate .home-manager {
 body.stage-rotate .home-manager > * { min-width: 0; }
 
 body.wide .widebar { padding-top: calc(14px + env(safe-area-inset-top)); }
+
+@media (max-width: 759px) {
+  body.wide .widebar {
+    padding-top: max(56px, calc(env(safe-area-inset-top) + 16px));
+  }
+  body.wide .sidebar {
+    padding-top: max(56px, calc(env(safe-area-inset-top) + 16px));
+  }
+}
