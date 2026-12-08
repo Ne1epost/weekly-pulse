@@ -229,6 +229,10 @@ class Pulse:
             rows = db.execute(query + scope[user["role"]] + " ORDER BY items.id DESC",
                               parameters).fetchall()
             reporting = self.reporting_status(db, user, self.week_start())
+            pilot_titles = {
+                row["id"]: json.loads(row["payload"]).get("title", "")
+                for row in db.execute("SELECT id, payload FROM items WHERE kind='pilot'")
+            }
             items = []
             archived = []
             for row in rows:
@@ -243,6 +247,9 @@ class Pulse:
                     "history": [{"at": entry["at"], **json.loads(entry["payload"])}
                                 for entry in history],
                 }
+                pilot_id = item.get("pilot_id")
+                if pilot_id in pilot_titles:
+                    item["pilot"] = {"id": pilot_id, "title": pilot_titles[pilot_id]}
                 if row["deleted_at"]:
                     actor = row["actor_id"]
                     item["deletion"] = {"at": row["deleted_at"], "comment": row["deletion_comment"],
@@ -281,7 +288,7 @@ class Pulse:
             raise ApiError(400, "Начало периода должно быть раньше окончания или совпадать с ним.")
 
         names = {"task": "Задача", "pilot": "Пилот", "order": "Поручение"}
-        rows = [("Тип", "Название", "Подразделение", "Ответственный", "Статус", "Срок",
+        rows = [("Тип", "Пилот", "Название", "Подразделение", "Ответственный", "Статус", "Срок",
                  "Последнее обновление", "Этап", "Цель пилота", "Критерии успешности",
                  "Показатель", "Факт", "Целевое значение", "Комментарий")]
         for item in state["items"]:
@@ -292,7 +299,8 @@ class Pulse:
                              and (not end or entry["at"][:10] <= end)), None)
             if revision is None:
                 continue
-            rows.append((names[item["kind"]], revision["title"], item["department"],
+            rows.append((names[item["kind"]], (item.get("pilot") or {}).get("title", ""),
+                         revision["title"], item["department"],
                          item["owner"], revision["status"], revision["due"], revision["at"],
                          revision.get("stage", ""), revision.get("goal", ""),
                          revision.get("criteria", ""), revision.get("metric", ""),
@@ -372,6 +380,25 @@ class Pulse:
                 raise ApiError(400, "Укажите срок реализации в календаре.") from None
             if payload["status"] not in STATUSES:
                 raise ApiError(400, "Выберите статус.")
+            if kind == "task":
+                if "pilotId" in body:
+                    raw = body.get("pilotId")
+                    if raw in (None, "", "null"):
+                        payload.pop("pilot_id", None)
+                    else:
+                        try:
+                            pilot_id = int(raw)
+                        except (TypeError, ValueError):
+                            raise ApiError(400, "Выберите пилот из списка.") from None
+                        pilot = db.execute("SELECT owner, kind FROM items WHERE id=?",
+                                           (pilot_id,)).fetchone()
+                        if not pilot or pilot["kind"] != "pilot" or pilot["owner"] != owner:
+                            raise ApiError(400, "Пилот не найден в вашем кабинете.")
+                        payload["pilot_id"] = pilot_id
+                elif item_id is not None:
+                    previous_pilot = json.loads(row["payload"]).get("pilot_id")
+                    if previous_pilot:
+                        payload["pilot_id"] = previous_pilot
             if kind == "pilot":
                 payload.update(goal=field("goal", 300), criteria=field("criteria", 700),
                                stage=field("stage", 40))

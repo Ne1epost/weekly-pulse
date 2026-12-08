@@ -211,6 +211,58 @@ class PulseTest(unittest.TestCase):
         self.assertIn("Сегодня срок", self.sent[0][1])
         self.assertTrue(item_id)
 
+    # ── связь задач с пилотами ─────────────────────────────────
+
+    def test_task_links_to_pilot(self):
+        pilot_id = self.pilot(title="Пилот-Альфа")
+        task_id = self.task(title="Задача", pilotId=pilot_id)
+        state = self.pulse.state("1002")
+        task = next(item for item in state["items"] if item["id"] == task_id)
+        self.assertEqual(task["pilot"], {"id": pilot_id, "title": "Пилот-Альфа"})
+
+    def test_task_rejects_foreign_pilot(self):
+        pilot_id = self.pilot("1003")
+        with self.assertRaises(app.ApiError) as ctx:
+            self.task("1002", pilotId=pilot_id)
+        self.assertEqual(ctx.exception.status, 400)
+
+    def test_task_rejects_non_pilot(self):
+        other_task = self.task(title="Не пилот")
+        with self.assertRaises(app.ApiError):
+            self.task(title="Задача", pilotId=other_task)
+
+    def test_task_can_be_unlinked(self):
+        pilot_id = self.pilot()
+        task_id = self.task(pilotId=pilot_id)
+        self.pulse.save("1002", {
+            "id": task_id, "kind": "task", "title": "Задача", "due": "2026-12-30",
+            "status": "По плану", "pilotId": "",
+        })
+        state = self.pulse.state("1002")
+        task = next(item for item in state["items"] if item["id"] == task_id)
+        self.assertNotIn("pilot", task)
+
+    def test_task_update_without_pilot_keeps_link(self):
+        pilot_id = self.pilot()
+        task_id = self.task(pilotId=pilot_id)
+        self.pulse.save("1002", {
+            "id": task_id, "kind": "task", "title": "Задача", "due": "2026-12-30",
+            "status": "Под риском",
+        })
+        state = self.pulse.state("1002")
+        task = next(item for item in state["items"] if item["id"] == task_id)
+        self.assertEqual(task["pilot"]["id"], pilot_id)
+
+    def test_export_contains_pilot_column(self):
+        import io
+        import zipfile
+        pilot_id = self.pilot(title="Пилот-Уникальный")
+        self.task(title="Задача", pilotId=pilot_id)
+        payload = self.pulse.export("1002", {})
+        with zipfile.ZipFile(io.BytesIO(payload)) as archive:
+            sheet = archive.read("xl/worksheets/sheet1.xml")
+        self.assertIn("Пилот-Уникальный".encode(), sheet)
+
     # ── уведомления ────────────────────────────────────────────
 
     def test_registration_notifies_admins(self):
