@@ -13,6 +13,12 @@ class PrototypeTest(unittest.TestCase):
                        "Черновик", "Календарь", "Подписка на календарь", "Pulse Dark"):
             self.assertIn(marker, self.html)
 
+    def test_desktop_prototype_layout(self):
+        html = (ROOT / "prototype-desktop.html").read_text(encoding="utf-8")
+        for marker in ("Дашборд", "Требует внимания", "Пилоты", "Сайдбар", "Liquid glass"):
+            self.assertIn(marker, html)
+        self.assertNotIn("<script src=", html)
+
     def test_prototype_is_self_contained(self):
         self.assertNotIn("<script src=", self.html)
         self.assertNotIn('rel="stylesheet"', self.html)

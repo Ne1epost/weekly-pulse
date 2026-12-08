@@ -41,9 +41,9 @@
   }
   .role-switch button[aria-pressed="true"] { background: #24324a; color: #fff; }
   .reset {
-    min-height: 34px; padding: 0 12px; border-radius: 9px;
-    border: 1px solid var(--page-line); background: none; color: var(--page-muted);
-    font-size: 13px;
+    display: inline-flex; align-items: center; min-height: 34px; padding: 0 12px;
+    border-radius: 9px; border: 1px solid var(--page-line); background: none;
+    color: var(--page-muted); font-size: 13px; text-decoration: none;
   }
 
   .demo-grid > * { min-width: 0; }
@@ -381,6 +381,7 @@
     <button data-skin="pulse" aria-pressed="true">Пульс</button>
     <button data-skin="neon" aria-pressed="false">Pulse Dark</button>
   </div>
+  <a class="reset" href="prototype-desktop.html">Desktop-версия</a>
   <button class="reset" data-act="reset">Сбросить демо</button>
 </header>
 
