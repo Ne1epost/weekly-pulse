@@ -9,7 +9,7 @@ class WebShellTest(unittest.TestCase):
         html = (ROOT / "web" / "index.html").read_text(encoding="utf-8")
         css = (ROOT / "web" / "style.css").read_text(encoding="utf-8")
         js = (ROOT / "web" / "app.js").read_text(encoding="utf-8")
-        for marker in ("sidebar", "rotate", "wideBtn", "widebar"):
+        for marker in ("sidebar", "rotate", "wideBtn", "widebar", "rotateWide"):
             self.assertIn(marker, html)
         for marker in ("kpi-grid", "wb-search", "week-strip", "wb-suggest", "report-submit"):
             self.assertIn(marker, css + js)

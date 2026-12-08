@@ -46,6 +46,7 @@
   let busy = false;
   let calendarUrl = null;
   let forcedWide = false;
+  let manualWide = false;
   let wideMode = false;
 
   const THEME_KEY = "pulse-theme-v2";
@@ -351,14 +352,32 @@
 
   /* ── screens ── */
 
+  function isLandscape() {
+    if (window.innerWidth >= 900) return true;
+    const type = String(screen.orientation?.type || "");
+    const angle = Number(screen.orientation?.angle || window.orientation || 0);
+    return window.innerWidth > window.innerHeight || type.startsWith("landscape") || Math.abs(angle) === 90;
+  }
+
   function computeWide() {
-    return window.innerWidth >= 900 || (forcedWide && window.innerWidth > window.innerHeight);
+    return window.innerWidth >= 900 || (forcedWide && (manualWide || isLandscape()));
+  }
+
+  let orientationTimer = null;
+
+  function watchOrientation() {
+    clearInterval(orientationTimer);
+    orientationTimer = setInterval(() => {
+      if (!forcedWide) { clearInterval(orientationTimer); return; }
+      syncWide();
+    }, 400);
   }
 
   async function enterWideMode() {
     if (!state?.user?.role) return;
     haptic();
     forcedWide = true;
+    manualWide = false;
     let fullscreen = false;
     try {
       if (webApp?.requestFullscreen) { await webApp.requestFullscreen(); fullscreen = true; }
@@ -369,10 +388,14 @@
       try { await screen.orientation?.lock?.("landscape"); } catch { /* необязательно */ }
     }
     syncWide(true);
+    setTimeout(() => syncWide(), 300);
+    watchOrientation();
   }
 
   async function exitWideMode() {
     forcedWide = false;
+    manualWide = false;
+    clearInterval(orientationTimer);
     rotate.hidden = true;
     try { await webApp?.exitFullscreen?.(); } catch { /* необязательно */ }
     try { await document.exitFullscreen?.(); } catch { /* необязательно */ }
@@ -382,7 +405,7 @@
 
   function syncWide(force = false) {
     const nextWide = computeWide() && Boolean(state?.user?.role);
-    rotate.hidden = !(forcedWide && window.innerWidth <= window.innerHeight);
+    rotate.hidden = !(forcedWide && !manualWide && !isLandscape());
     document.body.classList.toggle("wide", nextWide);
     if (nextWide !== wideMode || force) {
       wideMode = nextWide;
@@ -2109,6 +2132,7 @@
   webApp?.onEvent?.("fullscreenChanged", () => {
     if (webApp?.isFullscreen || !forcedWide) return;
     forcedWide = false;
+    clearInterval(orientationTimer);
     syncWide(true);
   });
   webApp?.BackButton?.onClick(back);
@@ -2127,8 +2151,15 @@
 
   wideBtn?.addEventListener("click", enterWideMode);
   document.getElementById("rotateCancel")?.addEventListener("click", exitWideMode);
+  document.getElementById("rotateWide")?.addEventListener("click", () => {
+    manualWide = true;
+    syncWide(true);
+  });
   window.addEventListener("resize", () => syncWide());
-  window.addEventListener("orientationchange", () => setTimeout(() => syncWide(), 120));
+  window.addEventListener("orientationchange", () => setTimeout(() => syncWide(), 250));
+  screen.orientation?.addEventListener?.("change", () => setTimeout(() => syncWide(), 250));
+  window.visualViewport?.addEventListener?.("resize", () => syncWide());
+  webApp?.onEvent?.("viewportChanged", () => setTimeout(() => syncWide(), 120));
 
   if (!webApp?.initData) {
     renderNoAuth();

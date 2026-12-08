@@ -176,10 +176,16 @@ h1 { font-size: 26px; line-height: 1.15; letter-spacing: -.02em; font-weight: 74
 .field > span { font-size: 13px; font-weight: 600; color: var(--muted); }
 .field > span em { color: var(--danger); font-style: normal; }
 input, select, textarea {
-  width: 100%; min-height: 44px; padding: 10px 12px;
+  width: 100%; min-width: 0; max-width: 100%; min-height: 44px; padding: 10px 12px;
   border: 1px solid var(--line); border-radius: 10px;
   background: var(--surface); color: var(--ink);
 }
+input[type="date"] {
+  display: block; -webkit-appearance: none; appearance: none;
+  text-align: left; overflow: hidden;
+}
+input[type="date"]::-webkit-date-and-time-value { text-align: left; }
+.report-form, .report-form .field { min-width: 0; }
 input:focus-visible, select:focus-visible, textarea:focus-visible, button:focus-visible {
   outline: 2px solid var(--accent); outline-offset: 2px;
 }
