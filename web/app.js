@@ -362,11 +362,6 @@
     return window.innerWidth >= 760 || forcedWide;
   }
 
-  async function lockLandscape() {
-    try { await webApp?.lockOrientation?.("landscape"); } catch { /* iOS может игнорировать */ }
-    try { await screen.orientation?.lock?.("landscape"); } catch { /* необязательно */ }
-  }
-
   async function enterWideMode() {
     if (!state?.user?.role) return;
     haptic();
@@ -378,14 +373,11 @@
     if (!fullscreen) {
       try { await document.documentElement.requestFullscreen?.(); } catch { /* необязательно */ }
     }
-    await lockLandscape();
     syncWide(true);
-    setTimeout(() => { lockLandscape(); syncWide(); }, 400);
   }
 
   async function exitWideMode() {
     forcedWide = false;
-    document.body.classList.remove("stage-rotate");
     rotate.hidden = true;
     try { await webApp?.exitFullscreen?.(); } catch { /* необязательно */ }
     try { await document.exitFullscreen?.(); } catch { /* необязательно */ }
@@ -393,16 +385,10 @@
     syncWide(true);
   }
 
-  function syncStageRotation() {
-    const shouldRotate = forcedWide && !isLandscape() && window.innerWidth < 760;
-    document.body.classList.toggle("stage-rotate", Boolean(shouldRotate));
-  }
-
   function syncWide(force = false) {
     const nextWide = computeWide() && Boolean(state?.user?.role);
     rotate.hidden = true;
     document.body.classList.toggle("wide", nextWide);
-    syncStageRotation();
     if (nextWide !== wideMode || force) {
       wideMode = nextWide;
       render();
