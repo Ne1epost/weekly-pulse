@@ -9,9 +9,11 @@
   <script src="/app.js" defer></script>
 </head>
 <body>
+  <aside class="sidebar" id="sidebar" hidden></aside>
   <header class="topbar">
     <div class="brand">Пульс недели</div>
     <div class="who" id="who" hidden></div>
+    <button class="icon-btn" id="wideBtn" aria-label="Широкий режим" title="Развернуть">⛶</button>
   </header>
   <main class="view" id="view">
     <div class="loading" aria-label="Загрузка">
@@ -21,6 +23,12 @@
     </div>
   </main>
   <nav class="tabbar" id="tabbar" aria-label="Основная навигация" hidden></nav>
+  <div class="rotate" id="rotate" hidden>
+    <div class="rotate-icon">⟳</div>
+    <h2>Поверните телефон</h2>
+    <p>Разверните устройство горизонтально — откроется широкий режим с сайдбаром и сеткой.</p>
+    <button class="btn ghost" id="rotateCancel">Выйти</button>
+  </div>
   <div class="overlay" id="overlay" hidden></div>
   <div class="toast" id="toast" role="status" aria-live="polite"></div>
 </body>
