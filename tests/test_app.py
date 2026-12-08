@@ -1,0 +1,219 @@
+import hashlib
+import hmac
+import json
+import os
+import tempfile
+import time
+import unittest
+from datetime import datetime
+from urllib.parse import urlencode
+from zoneinfo import ZoneInfo
+
+import app
+
+
+def init_data(user_id, token="123:test", auth_date=None):
+    fields = {
+        "auth_date": str(int(time.time()) if auth_date is None else int(auth_date)),
+        "user": json.dumps({"id": user_id}, ensure_ascii=False),
+    }
+    check = "\n".join(f"{key}={fields[key]}" for key in sorted(fields))
+    secret = hmac.new(b"WebAppData", token.encode(), hashlib.sha256).digest()
+    digest = hmac.new(secret, check.encode(), hashlib.sha256).hexdigest()
+    return urlencode({**fields, "hash": digest})
+
+
+CONFIG = {
+    "timezone": "Europe/Moscow",
+    "users": {
+        "1001": {"name": "Анна", "role": "admin", "department": "Администрация"},
+        "1002": {"name": "Мария", "role": "manager", "department": "Розница"},
+        "1003": {"name": "Олег", "role": "manager", "department": "Малый бизнес"},
+        "1004": {"name": "Сергей", "role": "ceo", "department": "Правление"},
+    },
+}
+
+
+class PulseTest(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.pulse = app.Pulse(
+            os.path.join(self.tmp.name, "pulse.sqlite3"),
+            CONFIG,
+            "123:test",
+            "https://pulse.example.com",
+        )
+        self.sent = []
+        self.pulse.send = lambda chat, text, button=False: self.sent.append((chat, text))
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def task(self, owner="1002", **overrides):
+        body = {"kind": "task", "title": "Задача", "due": "2026-12-30", "status": "По плану"}
+        body.update(overrides)
+        return self.pulse.save(owner, body)
+
+    def pilot(self, owner="1002", **overrides):
+        body = {
+            "kind": "pilot", "title": "Пилот", "due": "2026-12-30", "status": "По плану",
+            "goal": "Цель", "criteria": "Критерий", "stage": "Подготовка",
+        }
+        body.update(overrides)
+        return self.pulse.save(owner, body)
+
+    # ── авторизация ────────────────────────────────────────────
+
+    def test_init_data_roundtrip(self):
+        data = init_data(1002)
+        self.assertEqual(app.telegram(data, "123:test", time.time()), "1002")
+
+    def test_init_data_rejects_tampering(self):
+        data = init_data(1002).replace("hash=", "hash=0")
+        with self.assertRaises(app.ApiError) as ctx:
+            app.telegram(data, "123:test", time.time())
+        self.assertEqual(ctx.exception.status, 401)
+
+    def test_init_data_rejects_expired_and_future(self):
+        now = time.time()
+        with self.assertRaises(app.ApiError):
+            app.telegram(init_data(1002, auth_date=now - 90000), "123:test", now)
+        with self.assertRaises(app.ApiError):
+            app.telegram(init_data(1002, auth_date=now + 3600), "123:test", now)
+
+    # ── права и валидация ──────────────────────────────────────
+
+    def test_manager_cannot_create_order(self):
+        with self.assertRaises(app.ApiError) as ctx:
+            self.pulse.save("1002", {
+                "kind": "order", "title": "Поручение", "due": "2026-12-30",
+                "status": "По плану", "ownerId": "1003",
+            })
+        self.assertEqual(ctx.exception.status, 403)
+
+    def test_ceo_creates_order_for_manager(self):
+        item_id = self.pulse.save("1004", {
+            "kind": "order", "title": "Поручение", "due": "2026-12-30",
+            "status": "По плану", "ownerId": "1002",
+        })
+        state = self.pulse.state("1002")
+        self.assertEqual([item["title"] for item in state["items"]], ["Поручение"])
+        self.assertEqual(state["items"][0]["id"], item_id)
+
+    def test_ceo_cannot_edit_foreign_pilot(self):
+        item_id = self.pilot("1002")
+        with self.assertRaises(app.ApiError) as ctx:
+            self.pulse.save("1004", {
+                "id": item_id, "kind": "pilot", "title": "Новое", "due": "2026-12-30",
+                "status": "По плану", "goal": "Цель", "criteria": "Критерий", "stage": "Подготовка",
+            })
+        self.assertEqual(ctx.exception.status, 403)
+
+    def test_due_date_is_required(self):
+        with self.assertRaises(app.ApiError) as ctx:
+            self.task(due="30.12.2026")
+        self.assertEqual(ctx.exception.status, 400)
+
+    def test_negative_actual_rejected(self):
+        with self.assertRaises(app.ApiError):
+            self.pilot(metric="Заказы", actual="-1", target="10")
+
+    def test_pilot_completion_consistency(self):
+        with self.assertRaises(app.ApiError):
+            self.pilot(status="Завершён", stage="Проверка")
+
+    # ── история и архив ────────────────────────────────────────
+
+    def test_update_keeps_history(self):
+        item_id = self.task(title="Первая")
+        self.pulse.save("1002", {
+            "id": item_id, "kind": "task", "title": "Вторая", "due": "2026-12-30",
+            "status": "Под риском", "note": "изменилось",
+        })
+        item = self.pulse.state("1002")["items"][0]
+        self.assertEqual(item["title"], "Вторая")
+        self.assertEqual(len(item["history"]), 2)
+        self.assertEqual(item["history"][0]["title"], "Вторая")
+
+    def test_delete_requires_comment_and_hides_from_active(self):
+        item_id = self.task()
+        with self.assertRaises(app.ApiError):
+            self.pulse.delete_task("1002", {"id": item_id, "comment": " "})
+        self.pulse.delete_task("1002", {"id": item_id, "comment": "дубль"})
+        state = self.pulse.state("1002")
+        self.assertEqual(state["items"], [])
+        self.assertEqual(len(state["archived"]), 1)
+        self.assertEqual(state["archived"][0]["deletion"]["comment"], "дубль")
+
+    def test_manager_cannot_delete_foreign_task(self):
+        item_id = self.task("1003")
+        with self.assertRaises(app.ApiError) as ctx:
+            self.pulse.delete_task("1002", {"id": item_id, "comment": "чужое"})
+        self.assertEqual(ctx.exception.status, 403)
+
+    def test_deleted_task_is_hidden_from_ceo(self):
+        item_id = self.task()
+        self.pulse.delete_task("1002", {"id": item_id, "comment": "дубль"})
+        self.assertEqual(self.pulse.state("1004")["items"], [])
+
+    # ── роли ───────────────────────────────────────────────────
+
+    def test_last_admin_cannot_demote_self(self):
+        with self.assertRaises(app.ApiError) as ctx:
+            self.pulse.assign_role("1001", {"id": "1001", "role": "ceo"})
+        self.assertEqual(ctx.exception.status, 409)
+
+    def test_role_can_change_when_another_admin_exists(self):
+        self.pulse.assign_role("1001", {"id": "1002", "role": "admin"})
+        self.pulse.assign_role("1001", {"id": "1001", "role": "ceo"})
+        self.assertEqual(self.pulse.state("1001")["user"]["role"], "ceo")
+
+    # ── отчётность ─────────────────────────────────────────────
+
+    def test_report_submit_is_idempotent(self):
+        week = self.pulse.week_start()
+        self.pulse.submit_report("1002", {"week": week})
+        first = self.pulse.state("1002")["reporting"]["participants"][0]["submitted_at"]
+        self.pulse.submit_report("1002", {"week": week})
+        second = self.pulse.state("1002")["reporting"]["participants"][0]["submitted_at"]
+        self.assertEqual(first, second)
+
+    def test_report_week_mismatch_rejected(self):
+        with self.assertRaises(app.ApiError) as ctx:
+            self.pulse.submit_report("1002", {"week": "2000-01-03"})
+        self.assertEqual(ctx.exception.status, 409)
+
+    def test_only_manager_submits_report(self):
+        with self.assertRaises(app.ApiError) as ctx:
+            self.pulse.submit_report("1004", {"week": self.pulse.week_start()})
+        self.assertEqual(ctx.exception.status, 403)
+
+    def test_admin_sees_all_managers_in_reporting(self):
+        state = self.pulse.state("1001")
+        names = {person["name"] for person in state["reporting"]["participants"]}
+        self.assertEqual(names, {"Мария", "Олег"})
+
+    # ── напоминания ────────────────────────────────────────────
+
+    def test_reminder_sent_once_per_milestone(self):
+        now = self.pulse.today().replace(hour=10, minute=0, second=0, microsecond=0)
+        due = now.date().isoformat()
+        item_id = self.task(due=due)
+        with self.pulse.db() as db:
+            db.execute("INSERT OR REPLACE INTO chats VALUES(?,?)", ("1002", 500))
+        self.pulse.remind(now)
+        self.pulse.remind(now)
+        self.assertEqual(len(self.sent), 1)
+        self.assertIn("Сегодня срок", self.sent[0][1])
+        self.assertTrue(item_id)
+
+    # ── экспорт ────────────────────────────────────────────────
+
+    def test_export_returns_xlsx_package(self):
+        self.task(title="Экспортируемая")
+        payload = self.pulse.export("1002", {})
+        self.assertTrue(payload.startswith(b"PK"))
+
+
+if __name__ == "__main__":
+    unittest.main()
