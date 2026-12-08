@@ -358,7 +358,7 @@
     const root = el("div", "screen");
     view.replaceChildren(root);
 
-    const deep = ["detail", "edit", "users", "archive", "export", "dashboard"].includes(route.name)
+    const deep = ["detail", "edit", "users", "archive", "export", "dashboard", "department"].includes(route.name)
       || (route.name === "list" && Boolean(route.back));
     if (webApp?.BackButton) {
       if (deep) webApp.BackButton.show(); else webApp.BackButton.hide();
@@ -373,6 +373,7 @@
     else if (route.name === "archive") renderArchive(root);
     else if (route.name === "export") renderExport(root);
     else if (route.name === "dashboard") renderDashboard(root);
+    else if (route.name === "department") renderDepartment(root, route.dept);
     else renderHome(root);
 
     window.scrollTo(0, 0);
@@ -839,7 +840,46 @@
     commentsCard.append(el("h2", null, "Комментарии · " + ((item.comments && item.comments.length) || 0)));
     for (const comment of item.comments || []) {
       const block = el("div", "comment");
-      block.append(el("div", "comment-head", comment.author + " · " + fmtStamp(comment.at)));
+      const head = el("div", "comment-head");
+      head.append(el("span", null, comment.author + " · " + fmtStamp(comment.at)));
+      const canEdit = comment.author_id === state.user.id;
+      const canDelete = canEdit || state.user.role === "admin";
+      if (canEdit || canDelete) {
+        const tools = el("span", "comment-actions");
+        if (canEdit) {
+          tools.append(button("Изменить", "btn text", async () => {
+            const text = await editCommentSheet(comment);
+            if (!text) return;
+            try {
+              const scroll = window.scrollY;
+              await api("/api/comments/edit", { id: comment.id, text });
+              state = await api("/api/state");
+              render();
+              window.scrollTo(0, scroll);
+              toast("Комментарий обновлён");
+            } catch (error) {
+              toast(error.message, "error");
+            }
+          }));
+        }
+        if (canDelete) {
+          tools.append(button("Удалить", "btn text", async () => {
+            if (!(await ask({ title: "Удалить комментарий?", text: "Комментарий исчезнет из карточки.", confirm: "Удалить" }))) return;
+            try {
+              const scroll = window.scrollY;
+              await api("/api/comments/delete", { id: comment.id });
+              state = await api("/api/state");
+              render();
+              window.scrollTo(0, scroll);
+              toast("Комментарий удалён");
+            } catch (error) {
+              toast(error.message, "error");
+            }
+          }));
+        }
+        head.append(tools);
+      }
+      block.append(head);
       block.append(el("p", "comment-text", comment.text));
       commentsCard.append(block);
     }
@@ -1296,7 +1336,19 @@
       return;
     }
     for (const entry of rows) {
-      const card = el("section", "card dept");
+      const card = el("section", "card dept dept-link");
+      const open = () => go("department", {
+        dept: entry.name,
+        tab: "more",
+        back: { name: "dashboard", tab: "more", back: { name: "more", tab: "more" } },
+      });
+      card.setAttribute("role", "button");
+      card.tabIndex = 0;
+      card.setAttribute("aria-label", "Открыть отдел " + entry.name);
+      card.onclick = open;
+      card.onkeydown = (event) => {
+        if (event.key === "Enter" || event.key === " ") { event.preventDefault(); open(); }
+      };
       const top = el("div", "card-head");
       top.append(el("h2", null, entry.name));
       top.append(el("span", "muted", entry.submitted + " из " + entry.managers + " отчётов"));
@@ -1312,6 +1364,55 @@
       meta.append(el("span", null, "Задачи: " + entry.tasks));
       card.append(meta);
       root.append(card);
+    }
+  }
+
+  function renderDepartment(root, name) {
+    if (state.user.role !== "ceo" && state.user.role !== "admin") {
+      go("more", { tab: "more" });
+      return;
+    }
+    head(root, name || "Подразделение", {
+      back: () => go("dashboard", { tab: "more", back: { name: "more", tab: "more" } }),
+      sub: "Подразделение · неделя " + weekLabel(state.reporting.week),
+    });
+    const items = state.items.filter((item) => (item.department || "Без подразделения") === name);
+    const people = (state.reporting.participants || []).filter((person) => person.department === name);
+    const pilots = items.filter((item) => item.kind === "pilot");
+    const active = pilots.filter((item) => item.status !== "Завершён");
+    const tasks = items.filter((item) => item.kind === "task");
+    const overdue = tasks.filter((item) => isOverdue(item));
+    const submitted = people.filter((person) => person.submitted_at).length;
+
+    root.append(stats([
+      [active.length, "пилотов"],
+      [active.filter((item) => item.status === "Заблокирован" || item.status === "Под риском").length, "в риске"],
+      [overdue.length, "просрочено"],
+    ]));
+
+    const card = el("section", "card");
+    const top = el("div", "card-head");
+    top.append(el("h2", null, "Отчётность"), el("span", "muted", submitted + " из " + people.length));
+    card.append(top);
+    const bar = el("div", "bar" + (people.length && submitted === people.length ? " ok" : ""));
+    const fill = el("i");
+    fill.style.width = (people.length ? Math.round((submitted / people.length) * 100) : 0) + "%";
+    bar.append(fill);
+    card.append(bar);
+    const pending = people.filter((person) => !person.submitted_at).map((person) => person.name);
+    if (pending.length) card.append(el("p", "hint", "Не сдали: " + pending.join(", ")));
+    root.append(card);
+
+    if (pilots.length) {
+      sectionTitle(root, "Пилоты");
+      root.append(itemList(pilots, { name: "department", dept: name, tab: "more" }));
+    }
+    if (tasks.length) {
+      sectionTitle(root, "Задачи");
+      root.append(itemList(tasks, { name: "department", dept: name, tab: "more" }));
+    }
+    if (!items.length) {
+      root.append(emptyBlock("Нет записей", "В этом подразделении пока нет пилотов и задач."));
     }
   }
 
@@ -1519,6 +1620,29 @@
     } catch (error) {
       toast(error.message, "error");
     }
+  }
+
+  function editCommentSheet(comment) {
+    return new Promise((resolve) => {
+      openSheet((sheet) => {
+        sheet.append(el("h2", null, "Изменить комментарий"));
+        const input = document.createElement("textarea");
+        input.className = "comment-input";
+        input.maxLength = 500;
+        input.value = comment.text;
+        sheet.append(input);
+        const actions = el("div", "sheet-actions");
+        actions.append(button("Отмена", "btn ghost", () => { closeOverlay(); resolve(null); }));
+        actions.append(button("Сохранить", "btn", () => {
+          const value = input.value.trim();
+          if (!value) { input.focus(); return; }
+          closeOverlay();
+          resolve(value);
+        }));
+        sheet.append(actions);
+        setTimeout(() => input.focus(), 50);
+      });
+    });
   }
 
   async function deleteTask(item) {
