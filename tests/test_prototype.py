@@ -10,7 +10,7 @@ class PrototypeTest(unittest.TestCase):
 
     def test_prototype_covers_key_screens(self):
         for marker in ("Моя неделя", "Пилоты", "Дашборд", "Отдел", "Комментарии",
-                       "Черновик", "Календарь", "Подписка на календарь"):
+                       "Черновик", "Календарь", "Подписка на календарь", "Pulse Dark"):
             self.assertIn(marker, self.html)
 
     def test_prototype_is_self_contained(self):

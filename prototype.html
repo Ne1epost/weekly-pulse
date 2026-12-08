@@ -256,6 +256,97 @@
 
   .demo-note { max-width: 1360px; margin: 0 auto; padding: 0 24px 36px; color: #6F7E95; font-size: 12px; }
 
+
+  .skin-switch { display: flex; gap: 4px; padding: 3px; border: 1px solid var(--page-line); border-radius: 11px; background: var(--page-soft); }
+  .skin-switch button {
+    min-height: 34px; padding: 0 12px; border: 0; border-radius: 8px;
+    background: none; color: var(--page-muted); font-weight: 600; font-size: 13px;
+  }
+  .skin-switch button[aria-pressed="true"] { background: #24324a; color: #fff; }
+  .skin-note { margin-top: 12px; padding: 10px 12px; border-radius: 10px; background: #1A2435; border: 1px solid #26344A; color: #CFDAEA; font-size: 12.5px; line-height: 1.45; }
+  .skin-note b { color: #fff; }
+
+  .mini[data-skin="neon"] {
+    --bg: #070A10;
+    --surface: rgba(255, 255, 255, .055);
+    --surface-2: rgba(255, 255, 255, .04);
+    --ink: #F2F6FC;
+    --muted: #93A1B8;
+    --line: rgba(255, 255, 255, .10);
+    --blue: #6FE3D2;
+    --blue-soft: rgba(111, 227, 210, .14);
+    --ok: #5AD98B;
+    --ok-soft: rgba(90, 217, 139, .14);
+    --warn: #F2B45C;
+    --warn-soft: rgba(242, 180, 92, .14);
+    --danger: #FF7B7B;
+    --danger-soft: rgba(255, 123, 123, .14);
+    background:
+      radial-gradient(110% 45% at 85% -5%, rgba(91, 140, 255, .25), transparent 60%),
+      radial-gradient(90% 40% at 0% 5%, rgba(111, 227, 210, .13), transparent 55%),
+      var(--bg);
+    color: var(--ink);
+  }
+  .mini[data-skin="neon"] .mini-top { background: rgba(7, 10, 16, .72); border-bottom-color: rgba(255, 255, 255, .06); }
+  .mini[data-skin="neon"] .mini-view { padding-bottom: 122px; }
+  .mini[data-skin="neon"] .h1 { font-size: 28px; letter-spacing: -.03em; }
+  .mini[data-skin="neon"] .card,
+  .mini[data-skin="neon"] .item,
+  .mini[data-skin="neon"] .list-row {
+    background: linear-gradient(160deg, rgba(255, 255, 255, .075), rgba(255, 255, 255, .03));
+    border-color: rgba(255, 255, 255, .10);
+    backdrop-filter: blur(14px);
+  }
+  .mini[data-skin="neon"] .item[data-status="0"] { border-left: 3px solid var(--ok); }
+  .mini[data-skin="neon"] .item[data-status="1"] { border-left: 3px solid var(--warn); }
+  .mini[data-skin="neon"] .item[data-status="2"] { border-left: 3px solid var(--danger); }
+  .mini[data-skin="neon"] .btn { background: linear-gradient(135deg, #6FE3D2, #5B8CFF); color: #061018; box-shadow: 0 10px 24px rgba(95, 140, 255, .22); }
+  .mini[data-skin="neon"] .btn.ghost { background: rgba(255, 255, 255, .05); color: var(--ink); border-color: rgba(255, 255, 255, .14); box-shadow: none; }
+  .mini[data-skin="neon"] .btn.text, .mini[data-skin="neon"] .link { color: var(--blue); }
+  .mini[data-skin="neon"] .stat { background: rgba(255, 255, 255, .04); border: 1px solid rgba(255, 255, 255, .07); border-radius: 14px; }
+  .mini[data-skin="neon"] .mini-tabbar { background: rgba(6, 9, 14, .84); border-top-color: rgba(255, 255, 255, .08); }
+  .mini[data-skin="neon"] .tab[aria-current="page"] { color: var(--blue); }
+
+  .week-strip { display: flex; gap: 5px; margin: 0 0 12px; }
+  .week-day {
+    flex: 1; display: grid; justify-items: center; gap: 2px; position: relative;
+    padding: 8px 0 7px; border-radius: 12px;
+    background: rgba(255, 255, 255, .04); border: 1px solid rgba(255, 255, 255, .06);
+    color: var(--muted); font-size: 9.5px; font-weight: 600;
+  }
+  .week-day b { font-size: 14px; color: var(--ink); }
+  .week-day.active { background: linear-gradient(135deg, #6FE3D2, #5B8CFF); border-color: transparent; color: #061018; }
+  .week-day.active b { color: #061018; }
+  .week-day .dot { position: absolute; bottom: 4px; width: 4px; height: 4px; border-radius: 50%; background: #FF7B7B; }
+
+  .ring {
+    width: 92px; height: 92px; flex: none; position: relative; border-radius: 50%;
+    background: conic-gradient(var(--blue) calc(var(--p) * 1%), rgba(255, 255, 255, .08) 0);
+    display: grid; place-items: center;
+  }
+  .ring-hole {
+    position: absolute; inset: 7px; border-radius: 50%; background: #0B111B;
+    display: grid; place-items: center; gap: 1px;
+  }
+  .ring-hole b { font-size: 17px; line-height: 1.1; }
+  .ring-hole span { font-size: 8.5px; color: var(--muted); text-transform: uppercase; letter-spacing: .05em; }
+  .report-hero { display: grid; place-items: center; margin: 4px 0 10px; }
+  .metric-ring { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+
+  .fab {
+    display: none; position: absolute; left: 50%; bottom: 66px; transform: translateX(-50%);
+    width: 52px; height: 52px; border-radius: 50%; border: 0; z-index: 8;
+    align-items: center; justify-content: center;
+    background: linear-gradient(135deg, #6FE3D2, #5B8CFF); color: #061018;
+    font-size: 26px; font-weight: 600;
+    box-shadow: 0 12px 30px rgba(95, 180, 255, .35);
+  }
+  .mini[data-skin="neon"] .fab { display: flex; }
+  .mini[data-screen="item"] .fab,
+  .mini[data-screen="dashboard"] .fab,
+  .mini[data-screen="department"] .fab,
+  .mini[data-screen="subscribe"] .fab { display: none; }
+
   @media (max-width: 1120px) {
     .demo-grid { grid-template-columns: 1fr; justify-items: center; }
     .scenarios { position: static; width: min(100%, 470px); display: block; padding-bottom: 4px; }
@@ -286,6 +377,10 @@
     <button data-role="manager" aria-pressed="true">Руководитель</button>
     <button data-role="ceo" aria-pressed="false">CEO</button>
   </div>
+  <div class="skin-switch" role="group" aria-label="Визуальный стиль">
+    <button data-skin="pulse" aria-pressed="true">Пульс</button>
+    <button data-skin="neon" aria-pressed="false">Pulse Dark</button>
+  </div>
   <button class="reset" data-act="reset">Сбросить демо</button>
 </header>
 
@@ -305,6 +400,7 @@
         </div>
         <div class="mini-view" id="miniView"></div>
         <nav class="mini-tabbar" id="miniTabs" aria-label="Разделы"></nav>
+        <button class="fab" id="fab" aria-label="Новая запись">＋</button>
         <div class="mini-toast" id="miniToast" role="status" aria-live="polite"></div>
       </div>
     </div>
@@ -524,6 +620,7 @@
 
   const state = {
     role: "manager",
+    skin: "pulse",
     screen: "home",
     selected: null,
     history: [],
@@ -579,7 +676,7 @@
   }
 
   function itemCard(item) {
-    return `<button class="item" data-act="open" data-id="${item.id}">
+    return `<button class="item" data-act="open" data-id="${item.id}" data-status="${statusIndex(item.status)}">
       <div class="item-top"><div class="item-title">${esc(item.title)}</div>${chip(item.status)}</div>
       <div class="item-meta">${itemMeta(item)}</div>
     </button>`;
@@ -588,6 +685,21 @@
   function stats(rows) {
     return `<div class="stats">${rows.map(([value, label]) =>
       `<div class="stat"><b>${value}</b><span>${esc(label)}</span></div>`).join("")}</div>`;
+  }
+
+  function ringHTML(value, total, label) {
+    const percent = total ? Math.round((value / total) * 100) : 0;
+    return `<div class="ring" style="--p:${percent}"><div class="ring-hole"><b>${value}/${total}</b><span>${esc(label)}</span></div></div>`;
+  }
+
+  function weekStrip() {
+    const days = [
+      ["Пн", 7], ["Вт", 8], ["Ср", 9], ["Чт", 10], ["Пт", 11], ["Сб", 12], ["Вс", 13],
+    ];
+    return `<div class="week-strip">${days.map(([label, number]) =>
+      `<div class="week-day${number === 8 ? " active" : ""}">
+        <span>${label}</span><b>${number}</b>${number === 12 ? '<i class="dot"></i>' : ""}
+      </div>`).join("")}</div>`;
   }
 
   function notesRead(notes) {
@@ -609,7 +721,9 @@
       <p class="hint" style="margin-top:8px">Если изменений нет, отчёт всё равно нужно сдать — это подтверждение, что неделя проверена.</p>`;
     const read = `${state.report ? `<p class="hint" style="margin:2px 0 8px">Сдан ${esc(state.report.at)}</p>${notesRead(state.report)}` : `<p class="hint">Отчёт пока не сдан.</p>`}`;
     return `${pageHead("Моя неделя", "Неделя " + WEEK)}
+      ${state.skin === "neon" ? weekStrip() : ""}
       <section class="card">
+        ${state.skin === "neon" ? `<div class="report-hero">${ringHTML(state.submitted ? 6 : 0, 6, "пунктов")}</div>` : ""}
         <div class="report-state ${state.submitted ? "ok" : "warn"}">${state.submitted ? "✓" : "•"} ${state.submitted ? "Отчёт сдан" : "Отчёт не сдан"}</div>
         <p class="sub" style="margin:4px 0 8px">Срок: 12 декабря</p>
         ${state.submitted ? read : form}
@@ -622,10 +736,13 @@
 
   function homeCeo() {
     return `${pageHead("Пульс", "Неделя " + WEEK)}
+      ${state.skin === "neon" ? weekStrip() : ""}
       ${stats([[2, "пилотов"], [1, "в риске"], [1, "просрочено"]])}
       <section class="card">
         <div class="row"><h2 style="margin:0">Отчётность недели</h2><span class="hint">1 из 2</span></div>
-        <div class="bar" style="margin:8px 0 6px"><i style="width:50%"></i></div>
+        ${state.skin === "neon"
+          ? `<div class="report-hero">${ringHTML(1, 2, "сдали")}</div>`
+          : `<div class="bar" style="margin:8px 0 6px"><i style="width:50%"></i></div>`}
         <p class="hint">Не сдали: Олег</p>
         <details class="notes" style="margin-top:8px">
           <summary style="cursor:pointer;font-weight:600;font-size:13px">Отчёты 3+3 · 1</summary>
@@ -701,8 +818,12 @@
         `<div class="step ${index < stageIndex ? "done" : index === stageIndex ? "cur" : ""}"><i></i><span>${label}</span></div>`).join("")}</div>`;
       body += `<section class="card"><h3>Цель пилота</h3><p style="font-size:14px">${esc(item.goal)}</p></section>`;
       body += `<section class="card"><h3>Критерии успешности</h3><ul>${item.criteria.map((c) => `<li>${esc(c)}</li>`).join("")}</ul></section>`;
-      body += `<section class="card"><h3>Показатель</h3><div class="kv"><span>${esc(item.metric.name)}</span><b>${item.metric.actual} из ${item.metric.target}</b></div>
-        <div class="bar" style="margin-top:6px"><i style="width:${Math.round(item.metric.actual / item.metric.target * 100)}%"></i></div></section>`;
+      body += `<section class="card"><h3>Показатель</h3>
+        ${state.skin === "neon"
+          ? `<div class="metric-ring"><div class="kv"><span>${esc(item.metric.name)}</span><b>${item.metric.actual} из ${item.metric.target}</b></div>${ringHTML(item.metric.actual, item.metric.target, "факт")}</div>`
+          : `<div class="kv"><span>${esc(item.metric.name)}</span><b>${item.metric.actual} из ${item.metric.target}</b></div>
+             <div class="bar" style="margin-top:6px"><i style="width:${Math.round(item.metric.actual / item.metric.target * 100)}%"></i></div>`}
+      </section>`;
       const tasks = pilotTasks(item.id);
       if (tasks.length) {
         body += `<h2 class="section-title">Задачи пилота · ${tasks.length}</h2>${tasks.map(itemCard).join("")}`;
@@ -736,7 +857,9 @@
       <section class="card">
         <h2>Отчётность</h2>
         <p class="hint">Сдали ${total.submitted} из ${total.managers} руководителей</p>
-        <div class="bar" style="margin-top:6px"><i style="width:${Math.round(total.submitted / total.managers * 100)}%"></i></div>
+        ${state.skin === "neon"
+          ? `<div class="report-hero">${ringHTML(total.submitted, total.managers, "сдали")}</div>`
+          : `<div class="bar" style="margin-top:6px"><i style="width:${Math.round(total.submitted / total.managers * 100)}%"></i></div>`}
       </section>
       <h2 class="section-title">По отделам</h2>
       ${DEMO.departments.map((dep) => `<section class="card dept dept-link" data-act="department" data-name="${esc(dep.name)}">
@@ -796,12 +919,12 @@
       <button class="list-row" data-act="soon">⬇️ Экспорт <span class="chev">›</span></button>
       <button class="list-row" data-act="calendar">📅 Скачать календарь <span class="chev">›</span></button>
       <button class="list-row" data-act="subscribe">🔗 Подписка на календарь <span class="chev">›</span></button>
-      <section class="card" style="margin-top:14px">
+      ${state.skin === "neon" ? "" : `<section class="card" style="margin-top:14px">
         <h2>Оформление</h2>
         <label class="field"><span>Тема</span>
           <select id="themeSelect"><option value="light"${state.theme === "light" ? " selected" : ""}>Светлая</option><option value="dark"${state.theme === "dark" ? " selected" : ""}>Тёмная</option></select>
         </label>
-      </section>`;
+      </section>`}`;
   }
 
   function screenHTML() {
@@ -832,9 +955,14 @@
   };
 
   function render() {
-    mini.dataset.theme = state.theme;
+    mini.dataset.skin = state.skin;
+    mini.dataset.screen = state.screen;
+    mini.dataset.theme = state.skin === "neon" ? "dark" : state.theme;
     document.querySelectorAll(".role-switch button").forEach((button) => {
       button.setAttribute("aria-pressed", String(button.dataset.role === state.role));
+    });
+    document.querySelectorAll(".skin-switch button").forEach((button) => {
+      button.setAttribute("aria-pressed", String(button.dataset.skin === state.skin));
     });
     miniWho.textContent = (state.role === "ceo" ? "CEO" : "Начальник отдела") + " · " + (state.role === "ceo" ? DEMO.ceo.name : DEMO.manager.name);
     miniView.innerHTML = screenHTML();
@@ -864,6 +992,7 @@
       <span class="tag">${esc(data.tag)}</span>
       <h2>${esc(data.title)}</h2>
       <p class="goal">${esc(data.goal)}</p>
+      ${state.skin === "neon" ? `<div class="skin-note"><b>Pulse Dark</b> — визуальный эксперимент: тёмное стекло, акцентный градиент, кольца и недельная лента. Функциональность та же.</div>` : ""}
       <h3>Ключевые элементы</h3>
       <ul>${data.points.map((point) => `<li>${esc(point)}</li>`).join("")}</ul>
       <div class="try">${data.try}</div>`;
@@ -1033,6 +1162,17 @@
     if (target) openScenario(Number(target.dataset.index));
   });
 
+  document.querySelector(".skin-switch").addEventListener("click", (event) => {
+    const target = event.target.closest("[data-skin]");
+    if (!target) return;
+    state.skin = target.dataset.skin;
+    render();
+  });
+
+  document.getElementById("fab").addEventListener("click", () => {
+    toast("Новая запись — форма в приложении");
+  });
+
   document.querySelector(".role-switch").addEventListener("click", (event) => {
     const target = event.target.closest("[data-role]");
     if (!target) return;
@@ -1048,6 +1188,7 @@
 
   document.querySelector(".reset").addEventListener("click", () => {
     state.role = "manager";
+    state.skin = "pulse";
     state.screen = "home";
     state.selected = null;
     state.history = [];
